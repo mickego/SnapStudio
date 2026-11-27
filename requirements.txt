@@ -1,0 +1,12 @@
+PySide6-Essentials>=6.6
+Pillow>=10.0
+numpy>=1.26
+# Windows built-in OCR (offline, no extra install). Optional but recommended:
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
+winrt-Windows.Globalization; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging; sys_platform == "win32"
+winrt-Windows.Media.Ocr; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"
+imageio-ffmpeg>=0.4.9   # MP4 screen recording (bundles ffmpeg)

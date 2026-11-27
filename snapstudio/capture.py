@@ -1,0 +1,653 @@
+"""Screen capture: frozen-screenshot selection overlays (region / freehand / window),
+full screen, active window, repeat-last-region and scrolling capture."""
+from dataclasses import dataclass
+
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QCursor, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QPen,
+                           QPixmap, QPolygonF, QFontMetrics)
+from PySide6.QtWidgets import QApplication, QWidget
+
+from . import imaging, winapi
+
+
+@dataclass
+class Shot:
+    screen: object
+    image: QImage          # physical pixels
+    phys: QRect            # position on the virtual desktop in physical pixels
+    logical: QRect
+
+
+def grab_all() -> list:
+    mons = winapi.monitors()
+    shots = []
+    for sc in QGuiApplication.screens():
+        pm = sc.grabWindow(0)
+        img = pm.toImage().convertToFormat(QImage.Format_RGB32)
+        img.setDevicePixelRatio(1.0)
+        geo = sc.geometry()
+        m = mons.get(sc.name())
+        if m:
+            phys = QRect(m[0], m[1], m[2] - m[0], m[3] - m[1])
+        else:
+            dpr = sc.devicePixelRatio()
+            phys = QRect(int(geo.x() * dpr), int(geo.y() * dpr), img.width(), img.height())
+        shots.append(Shot(sc, img, phys, geo))
+    return shots
+
+
+_mon_cache = {"t": 0, "m": {}}
+
+
+def grab_rect_fast(rect: QRect) -> QImage:
+    """Grab one rectangle (physical px) cheaply - used by recording and series capture.
+    Falls back to the slow multi-monitor path when the rectangle spans several screens."""
+    import time
+    if time.time() - _mon_cache["t"] > 5:
+        _mon_cache["m"] = winapi.monitors()
+        _mon_cache["t"] = time.time()
+    for sc in QGuiApplication.screens():
+        geo = sc.geometry()
+        m = _mon_cache["m"].get(sc.name())
+        dpr = sc.devicePixelRatio()
+        phys = QRect(m[0], m[1], m[2] - m[0], m[3] - m[1]) if m else QRect(int(geo.x() * dpr), int(geo.y() * dpr),
+                                                                         int(geo.width() * dpr), int(geo.height() * dpr))
+        if phys.contains(rect):
+            sx = phys.width() / max(1, geo.width())
+            sy = phys.height() / max(1, geo.height())
+            lx, ly = (rect.x() - phys.x()) / sx, (rect.y() - phys.y()) / sy
+            pm = sc.grabWindow(0, int(lx), int(ly), max(1, int(round(rect.width() / sx))), max(1, int(round(rect.height() / sy))))
+            img = pm.toImage().convertToFormat(QImage.Format_RGB32)
+            if img.size() != rect.size():
+                img = img.scaled(rect.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            img.setDevicePixelRatio(1.0)
+            return img
+    return grab_rect(grab_all(), rect)
+
+
+def phys_rect_to_logical(rect: QRect):
+    """-> (screen logical geometry, rect in logical coordinates) or (None, None)."""
+    mons = winapi.monitors()
+    for sc in QGuiApplication.screens():
+        geo = sc.geometry()
+        m = mons.get(sc.name())
+        dpr = sc.devicePixelRatio()
+        phys = QRect(m[0], m[1], m[2] - m[0], m[3] - m[1]) if m else QRect(int(geo.x() * dpr), int(geo.y() * dpr),
+                                                                         int(geo.width() * dpr), int(geo.height() * dpr))
+        if phys.intersects(rect):
+            sx, sy = phys.width() / max(1, geo.width()), phys.height() / max(1, geo.height())
+            return geo, QRect(geo.x() + int((rect.x() - phys.x()) / sx), geo.y() + int((rect.y() - phys.y()) / sy),
+                              int(rect.width() / sx), int(rect.height() / sy))
+    return None, None
+
+
+def union_rect(shots) -> QRect:
+    r = QRect()
+    for s in shots:
+        r = r.united(s.phys)
+    return r
+
+
+def grab_rect(shots, rect: QRect) -> QImage:
+    """Crop a physical-pixel rectangle (possibly spanning monitors) out of the screenshots."""
+    out = QImage(rect.width(), rect.height(), QImage.Format_RGB32)
+    out.fill(QColor(0, 0, 0))
+    p = QPainter(out)
+    for s in shots:
+        inter = rect.intersected(s.phys)
+        if inter.isEmpty():
+            continue
+        src = QRect(inter.x() - s.phys.x(), inter.y() - s.phys.y(), inter.width(), inter.height())
+        p.drawImage(QPoint(inter.x() - rect.x(), inter.y() - rect.y()), s.image, src)
+    p.end()
+    return out
+
+
+def apply_polygon_mask(img_full: QImage, poly: QPolygonF, origin: QPoint) -> QImage:
+    """Cut out a freehand polygon (physical coordinates). Returns image of the bounding box."""
+    br = poly.boundingRect().toAlignedRect()
+    out = QImage(br.width(), br.height(), QImage.Format_ARGB32_Premultiplied)
+    out.fill(Qt.transparent)
+    path = QPainterPath()
+    path.addPolygon(poly.translated(-br.x(), -br.y()))
+    path.closeSubpath()
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setClipPath(path)
+    p.drawImage(0, 0, img_full, br.x() - origin.x(), br.y() - origin.y(), br.width(), br.height())
+    p.end()
+    return out.convertToFormat(QImage.Format_ARGB32)
+
+
+# =============================================================================== overlay
+HINTS = {
+    "region": "Drag to select an area   |   Right-click / Esc: cancel",
+    "freehand": "Draw around the area you want   |   Right-click / Esc: cancel",
+    "window": "Click a window   |   hold Ctrl for controls   |   Esc: cancel",
+    "fixed": "Click to capture the fixed-size area   |   Esc: cancel",
+}
+
+
+class SelectionOverlay(QWidget):
+    selected = Signal(dict)
+    cancelled = Signal()
+
+    def __init__(self, shot: Shot, mode: str, windows: list, magnifier=True, adjust=False, fixed=(800, 600)):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.shot, self.mode, self.windows = shot, mode, windows
+        self.fixed = fixed
+        self.magnifier, self.adjust = magnifier, adjust
+        self.setGeometry(shot.logical)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setCursor(Qt.CrossCursor if mode not in ("window",) else Qt.ArrowCursor)
+        self.sx = shot.image.width() / max(1, shot.logical.width())
+        self.sy = shot.image.height() / max(1, shot.logical.height())
+        self.bg = QPixmap.fromImage(shot.image)
+        self.bg.setDevicePixelRatio(self.sx)
+        self.dim = QPixmap(self.bg)
+        dp = QPainter(self.dim)
+        dp.fillRect(self.dim.rect(), QColor(0, 0, 0, 115))
+        dp.end()
+        self.state = "idle"
+        self.p0 = QPoint()
+        self.p1 = QPoint()
+        self.cursor = QPoint(-1, -1)
+        self.lasso = QPolygonF()
+        self.hover = None
+        self._handle = None
+        self._grab_off = QPoint()
+        self._ctrl = False
+
+    # ---- coordinate helpers ----
+    def to_phys(self, pt) -> QPointF:
+        return QPointF(self.shot.phys.x() + pt.x() * self.sx, self.shot.phys.y() + pt.y() * self.sy)
+
+    def rect_to_phys(self, r: QRect) -> QRect:
+        tl = self.to_phys(r.topLeft())
+        w = max(1, round(r.width() * self.sx))
+        h = max(1, round(r.height() * self.sy))
+        return QRect(round(tl.x()), round(tl.y()), w, h)
+
+    def phys_to_local(self, r: QRect) -> QRect:
+        x = (r.x() - self.shot.phys.x()) / self.sx
+        y = (r.y() - self.shot.phys.y()) / self.sy
+        return QRect(round(x), round(y), round(r.width() / self.sx), round(r.height() / self.sy))
+
+    def sel(self) -> QRect:
+        return QRect(self.p0, self.p1).normalized()
+
+    def fixed_rect(self) -> QRect:
+        w, h = round(self.fixed[0] / self.sx), round(self.fixed[1] / self.sy)
+        c = self.cursor
+        x = min(max(0, c.x() - w // 2), max(0, self.width() - w))
+        y = min(max(0, c.y() - h // 2), max(0, self.height() - h))
+        return QRect(x, y, w, h)
+
+    def _handles(self, r: QRect) -> dict:
+        c = r.center()
+        return {"tl": r.topLeft(), "t": QPoint(c.x(), r.top()), "tr": r.topRight(), "r": QPoint(r.right(), c.y()),
+                "br": r.bottomRight(), "b": QPoint(c.x(), r.bottom()), "bl": r.bottomLeft(),
+                "l": QPoint(r.left(), c.y())}
+
+    def _hit_handle(self, pos: QPoint):
+        for name, pt in self._handles(self.sel()).items():
+            if (pt - pos).manhattanLength() <= 10:
+                return name
+        return None
+
+    # ---- painting ----
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self.dim)
+        bright = None
+        if self.mode == "window" and self.hover:
+            bright = self.phys_to_local(QRect(*self.hover.rect[:2], self.hover.rect[2] - self.hover.rect[0],
+                                              self.hover.rect[3] - self.hover.rect[1]))
+        elif self.mode == "region" and self.state != "idle":
+            bright = self.sel()
+        elif self.mode == "fixed" and self.cursor.x() >= 0:
+            bright = self.fixed_rect()
+        if self.mode == "freehand" and self.lasso.count() > 1:
+            path = QPainterPath()
+            path.addPolygon(self.lasso)
+            path.closeSubpath()
+            p.save()
+            p.setClipPath(path)
+            p.drawPixmap(0, 0, self.bg)
+            p.restore()
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor("#00b0ff"), 1.5, Qt.DashLine))
+            p.drawPath(path)
+        if bright is not None and bright.isValid():
+            p.save()
+            p.setClipRect(bright)
+            p.drawPixmap(0, 0, self.bg)
+            p.restore()
+            p.setPen(QPen(QColor("#00b0ff"), 2 if self.mode == "window" else 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(bright.adjusted(0, 0, -1, -1))
+            if self.mode in ("region", "fixed"):
+                pr = self.rect_to_phys(bright)
+                self._label(p, f"{pr.width()} x {pr.height()}", bright)
+                if self.state == "adjust":
+                    p.setBrush(QColor("#ffffff"))
+                    p.setPen(QPen(QColor("#0277bd"), 1))
+                    for pt in self._handles(bright).values():
+                        p.drawRect(pt.x() - 4, pt.y() - 4, 8, 8)
+            else:
+                w = self.hover
+                self._label(p, f"{w.title[:40] + '  ' if w.title else ''}{w.rect[2] - w.rect[0]} x {w.rect[3] - w.rect[1]}",
+                            bright)
+        # crosshair
+        if self.mode in ("region", "freehand") and self.state == "idle" and self.cursor.x() >= 0:
+            p.setPen(QPen(QColor(255, 255, 255, 110), 1))
+            p.drawLine(0, self.cursor.y(), self.width(), self.cursor.y())
+            p.drawLine(self.cursor.x(), 0, self.cursor.x(), self.height())
+        if self.state == "idle" and not (self.mode == "window" and self.hover):
+            self._hint(p)
+        if self.magnifier and self.mode in ("region", "freehand") and self.cursor.x() >= 0 and self.state != "adjust":
+            self._magnifier(p)
+
+    def _label(self, p: QPainter, text: str, r: QRect):
+        f = QFont("Segoe UI", 9)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        w, h = fm.horizontalAdvance(text) + 14, fm.height() + 6
+        x = max(2, min(r.x(), self.width() - w - 2))
+        y = r.y() - h - 4 if r.y() > h + 8 else r.y() + 4
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(20, 20, 20, 220))
+        p.drawRoundedRect(QRect(x, y, w, h), 4, 4)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRect(x, y, w, h), Qt.AlignCenter, text)
+
+    def _hint(self, p: QPainter):
+        text = HINTS.get(self.mode, "")
+        f = QFont("Segoe UI", 10)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        w, h = fm.horizontalAdvance(text) + 28, fm.height() + 14
+        r = QRect((self.width() - w) // 2, 18, w, h)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(20, 20, 20, 210))
+        p.drawRoundedRect(r, 8, 8)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(r, Qt.AlignCenter, text)
+
+    def _magnifier(self, p: QPainter):
+        n, z = 15, 8
+        cx, cy = int(self.cursor.x() * self.sx), int(self.cursor.y() * self.sy)
+        tile = QImage(n, n, QImage.Format_RGB32)
+        tile.fill(QColor(30, 30, 30))
+        tp = QPainter(tile)
+        tp.drawImage(QPoint(0, 0), self.shot.image, QRect(cx - n // 2, cy - n // 2, n, n))
+        tp.end()
+        big = tile.scaled(n * z, n * z, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+        size = n * z
+        x, y = self.cursor.x() + 22, self.cursor.y() + 22
+        if x + size + 4 > self.width():
+            x = self.cursor.x() - size - 22
+        if y + size + 36 > self.height():
+            y = self.cursor.y() - size - 50
+        p.drawImage(x, y, big)
+        p.setPen(QPen(QColor("#ffffff"), 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(x, y, size, size)
+        p.setPen(QPen(QColor("#ff1744"), 1))
+        p.drawRect(x + (n // 2) * z, y + (n // 2) * z, z, z)
+        col = QColor(self.shot.image.pixel(min(max(cx, 0), self.shot.image.width() - 1),
+                                           min(max(cy, 0), self.shot.image.height() - 1)))
+        phys = self.to_phys(self.cursor)
+        text = f"{int(phys.x())}, {int(phys.y())}   {col.name().upper()}"
+        f = QFont("Consolas", 9)
+        p.setFont(f)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(20, 20, 20, 225))
+        p.drawRect(x, y + size, size, 22)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRect(x, y + size, size, 22), Qt.AlignCenter, text)
+
+    # ---- events ----
+    def mousePressEvent(self, e):
+        pos = e.position().toPoint()
+        if e.button() == Qt.RightButton:
+            if self.state == "adjust":
+                self.state = "idle"
+                self.update()
+            else:
+                self.cancelled.emit()
+            return
+        if e.button() != Qt.LeftButton:
+            return
+        if self.mode == "fixed":
+            if self.cursor.x() < 0:
+                self.cursor = pos
+            self.selected.emit({"rect": self.rect_to_phys(self.fixed_rect())})
+            return
+        if self.mode == "window":
+            if self.hover:
+                self.selected.emit({"rect": QRect(self.hover.rect[0], self.hover.rect[1],
+                                                  self.hover.rect[2] - self.hover.rect[0],
+                                                  self.hover.rect[3] - self.hover.rect[1]), "title": self.hover.title})
+            return
+        if self.mode == "freehand":
+            self.state = "drag"
+            self.lasso = QPolygonF([QPointF(pos)])
+            return
+        if self.state == "adjust":
+            h = self._hit_handle(pos)
+            if h:
+                self._handle = h
+                self.state = "resize"
+                return
+            if self.sel().contains(pos):
+                self.state = "move"
+                self._grab_off = pos - self.sel().topLeft()
+                return
+        self.state = "drag"
+        self.p0 = self.p1 = pos
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        pos = e.position().toPoint()
+        self.cursor = pos
+        self._ctrl = bool(e.modifiers() & Qt.ControlModifier)
+        if self.mode == "window":
+            self._update_hover(pos)
+        elif self.mode == "freehand":
+            if self.state == "drag":
+                self.lasso.append(QPointF(pos))
+        elif self.state == "drag":
+            self.p1 = pos
+        elif self.state == "resize":
+            r = self.sel()
+            h = self._handle
+            if "l" in h:
+                r.setLeft(pos.x())
+            if "r" in h:
+                r.setRight(pos.x())
+            if "t" in h:
+                r.setTop(pos.y())
+            if "b" in h:
+                r.setBottom(pos.y())
+            r = r.normalized()
+            self.p0, self.p1 = r.topLeft(), r.bottomRight()
+        elif self.state == "move":
+            r = self.sel()
+            tl = pos - self._grab_off
+            self.p0, self.p1 = tl, QPoint(tl.x() + r.width(), tl.y() + r.height())
+        elif self.state == "adjust":
+            h = self._hit_handle(pos)
+            cur = {"tl": Qt.SizeFDiagCursor, "br": Qt.SizeFDiagCursor, "tr": Qt.SizeBDiagCursor,
+                   "bl": Qt.SizeBDiagCursor, "t": Qt.SizeVerCursor, "b": Qt.SizeVerCursor,
+                   "l": Qt.SizeHorCursor, "r": Qt.SizeHorCursor}
+            self.setCursor(cur[h] if h else (Qt.SizeAllCursor if self.sel().contains(pos) else Qt.CrossCursor))
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
+        if self.mode == "freehand" and self.state == "drag":
+            self.state = "idle"
+            if self.lasso.boundingRect().width() > 4 and self.lasso.boundingRect().height() > 4:
+                phys = QPolygonF([self.to_phys(pt.toPoint()) for pt in self.lasso])
+                self.selected.emit({"polygon": phys})
+                return
+            self.lasso = QPolygonF()
+            self.update()
+            return
+        if self.state in ("drag", "resize", "move"):
+            r = self.sel()
+            if r.width() < 3 or r.height() < 3:
+                self.state = "idle"
+            elif self.adjust:
+                self.state = "adjust"
+            else:
+                self.selected.emit({"rect": self.rect_to_phys(r)})
+                return
+            self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if self.state == "adjust" and self.sel().contains(e.position().toPoint()):
+            self.selected.emit({"rect": self.rect_to_phys(self.sel())})
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.cancelled.emit()
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.state == "adjust":
+            self.selected.emit({"rect": self.rect_to_phys(self.sel())})
+        elif e.key() == Qt.Key_Control and self.mode == "window":
+            self._ctrl = True
+            self._update_hover(self.cursor)
+            self.update()
+
+    def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key_Control and self.mode == "window":
+            self._ctrl = False
+            self._update_hover(self.cursor)
+            self.update()
+
+    def leaveEvent(self, e):
+        self.cursor = QPoint(-1, -1)
+        self.update()
+
+    def _update_hover(self, pos: QPoint):
+        pt = self.to_phys(pos)
+        x, y = pt.x(), pt.y()
+        found = None
+        for w in self.windows:
+            l, t, r, b = w.rect
+            if l <= x < r and t <= y < b:
+                found = w
+                break
+        if found and self._ctrl:
+            best = None
+            for c in winapi.child_windows(found.hwnd):
+                l, t, r, b = c.rect
+                if l <= x < r and t <= y < b:
+                    if best is None or (r - l) * (b - t) < (best.rect[2] - best.rect[0]) * (best.rect[3] - best.rect[1]):
+                        best = c
+            found = best or found
+        self.hover = found
+
+
+# =============================================================================== scrolling
+class ScrollCapturer(QObject):
+    finished = Signal(object, str)   # QImage | None, message
+
+    def __init__(self, rect: QRect, notches=2, max_frames=80, parent=None):
+        super().__init__(parent)
+        self.rect, self.notches, self.max_frames = rect, notches, max_frames
+        self.acc = None
+        self.prev = None
+        self.frames = 1
+
+    def start(self):
+        QTimer.singleShot(600, self._first)
+
+    def _grab(self):
+        return imaging.qimage_to_np(grab_rect(grab_all(), self.rect))
+
+    def _first(self):
+        c = self.rect.center()
+        winapi.move_cursor(c.x(), c.y())
+        QTimer.singleShot(250, self._first2)
+
+    def _first2(self):
+        self.acc = self.prev = self._grab()
+        self._step()
+
+    def _step(self):
+        c = self.rect.center()
+        winapi.wheel_scroll(c.x(), c.y(), self.notches)
+        QTimer.singleShot(450, self._after)
+
+    def _after(self):
+        cur = self._grab()
+        shift = imaging.find_shift(self.prev, cur)
+        if shift is None:
+            self._done("Stopped: could not align the next frame (animated content?).")
+            return
+        if shift == 0:
+            self._done("Reached the end.")
+            return
+        self.acc = imaging.stitch_append(self.acc, cur, shift)
+        self.prev = cur
+        self.frames += 1
+        if self.frames >= self.max_frames or self.acc.shape[0] > 40000:
+            self._done("Stopped at the size limit.")
+        else:
+            self._step()
+
+    def _done(self, msg):
+        self.finished.emit(imaging.np_to_qimage(self.acc), msg)
+
+
+# =============================================================================== manager
+class CaptureManager(QObject):
+    captured = Signal(QImage, str, str)    # image, purpose, description
+    failed = Signal(str)
+    busy_changed = Signal(bool)
+    rect_picked = Signal(QRect)
+
+    def __init__(self, cfg, parent=None):
+        super().__init__(parent)
+        self.cfg = cfg
+        self.overlays = []
+        self.shots = []
+        self.busy = False
+        lr = cfg.get("last_rect")
+        self.last_rect: QRect | None = QRect(*lr) if lr else None
+        self._scroll = None
+        self._purpose = "edit"
+        self._mode = "region"
+
+    def capture(self, mode: str, purpose="edit", delay_ms=250):
+        if self.busy:
+            return
+        self._set_busy(True)
+        self._mode, self._purpose = mode, purpose
+        QTimer.singleShot(max(0, delay_ms), self._run)
+
+    def _set_busy(self, b):
+        self.busy = b
+        self.busy_changed.emit(b)
+
+    def _run(self):
+        mode = self._mode
+        try:
+            self.shots = grab_all()
+            if mode == "fullscreen":
+                self._emit(grab_rect(self.shots, union_rect(self.shots)), "Full screen")
+            elif mode == "active_window":
+                r = winapi.foreground_rect()
+                if not r:
+                    self._fail("Could not find an active window.")
+                    return
+                rect = QRect(r[0], r[1], r[2] - r[0], r[3] - r[1]).intersected(union_rect(self.shots))
+                self._remember(rect)
+                self._emit(grab_rect(self.shots, rect), "Active window")
+            elif mode == "repeat":
+                if self.last_rect is None:
+                    self._start_overlays("region")
+                else:
+                    self._emit(grab_rect(self.shots, self.last_rect.intersected(union_rect(self.shots))), "Region")
+            elif mode.startswith("saved:"):
+                name = mode[6:]
+                reg = next((r for r in self.cfg.get("regions", []) if r["name"] == name), None)
+                if not reg:
+                    self._fail(f"Saved region '{name}' not found.")
+                    return
+                rect = QRect(reg["x"], reg["y"], reg["w"], reg["h"]).intersected(union_rect(self.shots))
+                if rect.isEmpty():
+                    self._fail(f"Saved region '{name}' is outside the current screens.")
+                    return
+                self._emit(grab_rect(self.shots, rect), name)
+            else:
+                self._start_overlays(mode)
+        except Exception as e:  # noqa
+            self._fail(f"Capture failed: {e}")
+
+    def _start_overlays(self, mode):
+        windows = winapi.list_windows() if mode == "window" else []
+        self.overlays = []
+        for sh in self.shots:
+            ov = SelectionOverlay(sh, "region" if mode == "scroll" else mode, windows,
+                                  magnifier=self.cfg.get("magnifier", True),
+                                  adjust=self.cfg.get("adjust_selection", False) or mode == "scroll",
+                                  fixed=tuple(self.cfg.get("fixed_size", [800, 600])))
+            ov.selected.connect(self._selected)
+            ov.cancelled.connect(self._cancelled)
+            self.overlays.append(ov)
+        pos = QCursor.pos()
+        target = None
+        for ov, sh in zip(self.overlays, self.shots):
+            ov.show()
+            if sh.logical.contains(pos):
+                target = ov
+        target = target or self.overlays[0]
+        target.raise_()
+        target.activateWindow()
+        target.setFocus()
+        winapi.force_foreground(int(target.winId()))
+
+    def _close_overlays(self):
+        for ov in self.overlays:
+            try:
+                ov.selected.disconnect()
+                ov.cancelled.disconnect()
+            except Exception:
+                pass
+            ov.close()
+        self.overlays = []
+        QApplication.processEvents()
+
+    def _cancelled(self):
+        self._close_overlays()
+        self._set_busy(False)
+
+    def _remember(self, rect: QRect):
+        self.last_rect = QRect(rect)
+        self.cfg.set("last_rect", [rect.x(), rect.y(), rect.width(), rect.height()])
+
+    def _selected(self, res: dict):
+        self._close_overlays()
+        try:
+            if "polygon" in res:
+                poly: QPolygonF = res["polygon"]
+                br = poly.boundingRect().toAlignedRect().intersected(union_rect(self.shots))
+                full = grab_rect(self.shots, br)
+                img = apply_polygon_mask(full, poly, br.topLeft())
+                self._emit(img, "Freehand region")
+                return
+            rect: QRect = res["rect"].intersected(union_rect(self.shots))
+            if rect.isEmpty():
+                self._fail("Empty selection.")
+                return
+            if self._purpose == "pick":
+                self._set_busy(False)
+                self.rect_picked.emit(rect)
+                return
+            self._remember(rect)
+            if self._mode == "scroll":
+                self._scroll = ScrollCapturer(rect, parent=self)
+                self._scroll.finished.connect(self._scroll_done)
+                self._scroll.start()
+                return
+            self._emit(grab_rect(self.shots, rect), res.get("title") or "Region")
+        except Exception as e:  # noqa
+            self._fail(f"Capture failed: {e}")
+
+    def _scroll_done(self, img, msg):
+        self._scroll = None
+        self._emit(img, "Scrolling capture - " + msg)
+
+    def _emit(self, img: QImage, desc: str):
+        self._set_busy(False)
+        self.captured.emit(img, self._purpose, desc)
+
+    def _fail(self, msg):
+        self._close_overlays()
+        self._set_busy(False)
+        self.failed.emit(msg)

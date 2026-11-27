@@ -1,0 +1,790 @@
+"""Editor canvas: scene (tools, undo snapshots), view (zoom/pan) and the per-image tab."""
+import math
+import os
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QRect
+from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QBrush, QPainterPath)
+from PySide6.QtWidgets import (QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
+                               QPushButton, QSpinBox, QVBoxLayout, QWidget, QApplication)
+
+from . import imaging
+from .items import (AnnBase, LineItem, PathItem, RectItem, TextItem, item_from_dict, snap_angle, HANDLE_PX)
+
+RECT_TOOLS = ("rect", "ellipse", "highlight", "redact", "blur")
+HISTORY_LIMIT = 80
+
+
+class CropItem(RectItem):
+    """Transient crop / OCR-area rectangle (never serialised)."""
+
+    def __init__(self, rect: QRectF, mode="crop"):
+        super().__init__("crop", {}, rect)
+        self.mode = mode
+        self.setFlag(RectItem.ItemIsMovable, False)
+        self.setFlag(RectItem.ItemIsSelectable, False)
+        self.setZValue(1e6)
+        self.on_change = None
+        self._drag = None
+
+    def handle_at(self, pos):
+        if self.mode != "crop":
+            return None
+        for name, pt in self.handles().items():
+            if self.handle_rect(pt).contains(pos):
+                return name
+        return None
+
+    def shape(self):
+        path = QPainterPath()
+        path.addRect(self.rect)
+        if self.mode == "crop":
+            for pt in self.handles().values():
+                path.addRect(self.handle_rect(pt))
+        return path
+
+    def paint(self, p, option, widget=None):
+        z = max(getattr(self.scene(), "zoom", 1.0), 0.02)
+        full = self.scene().sceneRect()
+        if self.mode == "crop":
+            dim = QPainterPath()
+            dim.addRect(full)
+            inner = QPainterPath()
+            inner.addRect(self.rect)
+            p.fillPath(dim.subtracted(inner), QColor(0, 0, 0, 130))
+            p.setPen(QPen(QColor("#ffffff"), 1.4 / z, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self.rect)
+            # rule-of-thirds guides
+            p.setPen(QPen(QColor(255, 255, 255, 70), 1 / z))
+            r = self.rect
+            for i in (1, 2):
+                p.drawLine(QPointF(r.left() + r.width() * i / 3, r.top()), QPointF(r.left() + r.width() * i / 3, r.bottom()))
+                p.drawLine(QPointF(r.left(), r.top() + r.height() * i / 3), QPointF(r.right(), r.top() + r.height() * i / 3))
+            for pt in self.handles().values():
+                self.draw_handle(p, pt)
+        else:
+            p.setPen(QPen(QColor("#29b6f6"), 2 / z, Qt.DashLine))
+            p.setBrush(QColor(41, 182, 246, 45))
+            p.drawRect(self.rect)
+
+    def resize_to(self, pos, keep_square=False):
+        full = self.scene().sceneRect()
+        pos = QPointF(min(max(pos.x(), full.left()), full.right()), min(max(pos.y(), full.top()), full.bottom()))
+        super().resize_to(pos, False)
+        self._changed()
+
+    def _changed(self):
+        if self.on_change:
+            self.on_change(self.rect)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.mode == "crop":
+            h = self.handle_at(e.pos())
+            if h:
+                self._h, self._anchor = h, QRectF(self.rect)
+            else:
+                self._drag = (e.pos(), QRectF(self.rect))
+            e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self._h:
+            self.resize_to(e.pos())
+        elif self._drag:
+            d = e.pos() - self._drag[0]
+            r = self._drag[1].translated(d)
+            full = self.scene().sceneRect()
+            dx = max(full.left() - r.left(), min(0, full.right() - r.right())) if True else 0
+            r.translate(dx if r.left() < full.left() else (full.right() - r.right() if r.right() > full.right() else 0), 0)
+            if r.top() < full.top():
+                r.translate(0, full.top() - r.top())
+            if r.bottom() > full.bottom():
+                r.translate(0, full.bottom() - r.bottom())
+            self.prepareGeometryChange()
+            self.rect = r
+            self.update()
+            self._changed()
+        e.accept()
+
+    def mouseReleaseEvent(self, e):
+        self._h = None
+        self._drag = None
+        e.accept()
+
+    def hoverMoveEvent(self, e):
+        h = self.handle_at(e.pos())
+        from .items import CURSORS
+        self.setCursor(CURSORS[h] if h else Qt.SizeAllCursor)
+
+
+class EditorScene(QGraphicsScene):
+    committed = Signal()
+    tool_finished = Signal()
+    picked = Signal(QColor)
+    ocr_area = Signal(QRectF)
+    crop_changed = Signal(QRectF)
+    pos_changed = Signal(QPointF)
+
+    def __init__(self, image: QImage):
+        super().__init__()
+        self.base_image = image
+        self.base_item = QGraphicsPixmapItem()
+        self.base_item.setZValue(-1000)
+        self.base_item.setTransformationMode(Qt.SmoothTransformation)
+        self.addItem(self.base_item)
+        self.zoom = 1.0
+        self.tool = "select"
+        self.props: dict = {}
+        self.step = 1
+        self.sticky = False
+        self._z = 1.0
+        self._creating = None
+        self._start = QPointF()
+        self.crop_item: CropItem | None = None
+        self.set_base(image)
+
+    # ---- base image ----
+    def set_base(self, img: QImage):
+        self.base_image = img
+        self.base_item.setPixmap(QPixmap.fromImage(img))
+        self.setSceneRect(0, 0, img.width(), img.height())
+        for it in self.ann_items():
+            it.update()
+
+    def commit(self):
+        self.committed.emit()
+
+    # ---- items ----
+    def ann_items(self) -> list:
+        items = [i for i in self.items() if isinstance(i, (AnnBase, TextItem)) and not isinstance(i, CropItem)]
+        return sorted(items, key=lambda i: i.zValue())
+
+    def next_z(self) -> float:
+        self._z += 1
+        return self._z
+
+    def snapshot(self) -> dict:
+        return {"img": self.base_image, "step": self.step, "items": [i.to_dict() for i in self.ann_items()]}
+
+    def restore(self, snap: dict):
+        self.clear_crop()
+        for it in list(self.ann_items()):
+            self.removeItem(it)
+        self.set_base(snap["img"])
+        self.step = snap["step"]
+        for d in snap["items"]:
+            it = item_from_dict(d)
+            self.addItem(it)
+            self._z = max(self._z, it.zValue())
+        self.update()
+
+    def remove_annotations(self):
+        for it in list(self.ann_items()):
+            self.removeItem(it)
+
+    def render_image(self) -> QImage:
+        sel = self.selectedItems()
+        fi = self.focusItem()
+        if fi:
+            fi.clearFocus()
+        self.clearSelection()
+        crop = self.crop_item
+        if crop:
+            crop.hide()
+        w, h = self.base_image.width(), self.base_image.height()
+        out = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
+        self.render(p, QRectF(0, 0, w, h), QRectF(0, 0, w, h))
+        p.end()
+        if crop:
+            crop.show()
+        for s in sel:
+            s.setSelected(True)
+        return out.convertToFormat(QImage.Format_ARGB32)
+
+    def delete_selected(self):
+        sel = [i for i in self.selectedItems() if isinstance(i, (AnnBase, TextItem))]
+        if not sel:
+            return
+        for i in sel:
+            self.removeItem(i)
+        self.commit()
+
+    def reorder(self, front: bool):
+        sel = self.selectedItems()
+        if not sel:
+            return
+        zs = [i.zValue() for i in self.ann_items()]
+        for it in sel:
+            it.setZValue((max(zs) + 1) if front else (min(zs) - 1))
+        self.commit()
+
+    # ---- crop ----
+    def start_crop(self):
+        self.clear_crop()
+        r = self.sceneRect()
+        inset = min(r.width(), r.height()) * 0.08
+        self.crop_item = CropItem(r.adjusted(inset, inset, -inset, -inset), "crop")
+        self.crop_item.on_change = self.crop_changed.emit
+        self.addItem(self.crop_item)
+        self.crop_changed.emit(self.crop_item.rect)
+
+    def clear_crop(self):
+        if self.crop_item is not None:
+            if self.crop_item.scene() is self:
+                self.removeItem(self.crop_item)
+            self.crop_item = None
+
+    # ---- tool interaction ----
+    def props_for(self, tool: str) -> dict:
+        p = dict(self.props)
+        if tool in ("highlight", "marker"):
+            p["color"] = p.get("fill", "#ffeb3b")
+        elif tool == "redact":
+            p["color"] = "#000000"
+        return p
+
+    def _finish_item(self, item):
+        item.setSelected(True)
+        self.commit()
+        if not self.sticky:
+            self.tool_finished.emit()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.tool != "select":
+            fi = self.focusItem()
+            if fi:
+                fi.clearFocus()
+            self._begin(e.scenePos())
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def _begin(self, p: QPointF):
+        t = self.tool
+        self._start = QPointF(p)
+        props = self.props_for(t)
+        if t in RECT_TOOLS:
+            it = RectItem(t, props, QRectF(p, p))
+        elif t == "step":
+            props["number"] = self.step
+            size = max(30, props.get("font_size", 28) * 1.3)
+            it = RectItem("step", props, QRectF(p.x() - size / 2, p.y() - size / 2, size, size))
+            it.setZValue(self.next_z())
+            self.addItem(it)
+            self.step += 1
+            self._finish_item(it)
+            return
+        elif t in ("line", "arrow"):
+            it = LineItem(t, props, p, p)
+        elif t in ("pen", "marker"):
+            it = PathItem(t, props, [p])
+        elif t == "text":
+            it = TextItem(props, "")
+            it.setPos(p)
+            it.setZValue(self.next_z())
+            self.addItem(it)
+            it.setSelected(True)
+            it.start_edit()
+            if not self.sticky:
+                self.tool_finished.emit()
+            return
+        elif t == "ocr":
+            it = CropItem(QRectF(p, p), "ocr")
+        elif t == "picker":
+            img = self.base_image
+            x, y = int(p.x()), int(p.y())
+            if 0 <= x < img.width() and 0 <= y < img.height():
+                self.picked.emit(img.pixelColor(x, y))
+            return
+        else:
+            return
+        if not isinstance(it, CropItem):
+            it.setZValue(self.next_z())
+        self.addItem(it)
+        self._creating = it
+
+    def mouseMoveEvent(self, e):
+        self.pos_changed.emit(e.scenePos())
+        it = self._creating
+        if it is None:
+            super().mouseMoveEvent(e)
+            return
+        p = e.scenePos()
+        shift = bool(e.modifiers() & Qt.ShiftModifier)
+        if isinstance(it, (RectItem,)):
+            end = QPointF(p)
+            if shift and not isinstance(it, CropItem):
+                dx, dy = end.x() - self._start.x(), end.y() - self._start.y()
+                s = max(abs(dx), abs(dy))
+                end = QPointF(self._start.x() + math.copysign(s, dx or 1), self._start.y() + math.copysign(s, dy or 1))
+            it.prepareGeometryChange()
+            it.rect = QRectF(self._start, end).normalized()
+            it.update()
+        elif isinstance(it, LineItem):
+            it.prepareGeometryChange()
+            it.p2 = snap_angle(self._start, p) if shift else QPointF(p)
+            it.update()
+        elif isinstance(it, PathItem):
+            it.add_point(p)
+        e.accept()
+
+    def mouseReleaseEvent(self, e):
+        it = self._creating
+        if it is None:
+            super().mouseReleaseEvent(e)
+            return
+        self._creating = None
+        if isinstance(it, CropItem):
+            rect = it.rect
+            self.removeItem(it)
+            if rect.width() > 4 and rect.height() > 4:
+                self.ocr_area.emit(rect.intersected(self.sceneRect()))
+            self.tool_finished.emit()
+        elif isinstance(it, RectItem):
+            if it.rect.width() < 3 or it.rect.height() < 3:
+                self.removeItem(it)
+            else:
+                self._finish_item(it)
+        elif isinstance(it, LineItem):
+            if (it.p2 - it.p1).manhattanLength() < 4:
+                self.removeItem(it)
+            else:
+                self._finish_item(it)
+        elif isinstance(it, PathItem):
+            self._finish_item(it)
+        e.accept()
+
+
+TOOL_KEYS = {Qt.Key_V: "select", Qt.Key_P: "pen", Qt.Key_M: "marker", Qt.Key_L: "line", Qt.Key_A: "arrow",
+             Qt.Key_R: "rect", Qt.Key_E: "ellipse", Qt.Key_T: "text", Qt.Key_N: "step", Qt.Key_H: "highlight",
+             Qt.Key_B: "blur", Qt.Key_X: "redact", Qt.Key_C: "crop", Qt.Key_I: "picker", Qt.Key_O: "ocr"}
+
+
+class CanvasView(QGraphicsView):
+    zoom_changed = Signal(float)
+    tool_request = Signal(str)
+
+    def __init__(self, scene: EditorScene):
+        super().__init__(scene)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
+        self.setDragMode(QGraphicsView.NoDrag)
+        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.viewport().setMouseTracking(True)
+        self.setAcceptDrops(False)
+        self.viewport().setAcceptDrops(False)
+        self.setFrameShape(QGraphicsView.NoFrame)
+        self._pan = False
+        self._pan_pt = QPointF()
+        self._space = False
+        self._auto_fit = True
+
+    # ---- zoom ----
+    def set_zoom(self, z: float):
+        z = max(0.02, min(32.0, z))
+        self.resetTransform()
+        self.scale(z, z)
+        self._sync()
+
+    def _sync(self):
+        z = self.transform().m11()
+        self.scene().zoom = z
+        self.scene().update()
+        self.zoom_changed.emit(z)
+
+    def zoom_by(self, f: float):
+        self._auto_fit = False
+        self.set_zoom(self.transform().m11() * f)
+
+    def fit(self, allow_upscale=False):
+        r = self.scene().sceneRect()
+        vp = self.viewport().size()
+        if r.width() <= 0 or r.height() <= 0:
+            return
+        z = min((vp.width() - 24) / r.width(), (vp.height() - 24) / r.height())
+        if not allow_upscale:
+            z = min(z, 1.0)
+        self._auto_fit = True
+        self.set_zoom(max(z, 0.02))
+        self.centerOn(r.center())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._auto_fit:
+            self.fit()
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier:
+            self.zoom_by(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
+            e.accept()
+        else:
+            super().wheelEvent(e)
+
+    # ---- pan ----
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and self._space):
+            self._pan = True
+            self._pan_pt = e.position()
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._pan:
+            d = e.position() - self._pan_pt
+            self._pan_pt = e.position()
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - int(d.x()))
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - int(d.y()))
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._pan:
+            self._pan = False
+            self.viewport().unsetCursor() if self.scene().tool == "select" else self.viewport().setCursor(Qt.CrossCursor)
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        sc: EditorScene = self.scene()
+        fi = sc.focusItem()
+        if isinstance(fi, TextItem) and fi.editing():
+            super().keyPressEvent(e)
+            return
+        k = e.key()
+        if k == Qt.Key_Space and not e.isAutoRepeat():
+            self._space = True
+            self.viewport().setCursor(Qt.OpenHandCursor)
+            return
+        if k in (Qt.Key_Delete, Qt.Key_Backspace):
+            sc.delete_selected()
+            return
+        if k in TOOL_KEYS and e.modifiers() == Qt.NoModifier:
+            self.tool_request.emit(TOOL_KEYS[k])
+            return
+        if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down) and sc.selectedItems():
+            step = 10 if e.modifiers() & Qt.ShiftModifier else 1
+            dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(k, 0)
+            dy = {Qt.Key_Up: -step, Qt.Key_Down: step}.get(k, 0)
+            for it in sc.selectedItems():
+                it.moveBy(dx, dy)
+            sc.commit()
+            return
+        super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key_Space and not e.isAutoRepeat():
+            self._space = False
+            self.viewport().unsetCursor() if self.scene().tool == "select" else self.viewport().setCursor(Qt.CrossCursor)
+            return
+        super().keyReleaseEvent(e)
+
+    def drawBackground(self, p: QPainter, rect: QRectF):
+        p.fillRect(rect, QColor("#262626"))
+        r = self.scene().sceneRect()
+        # checkerboard behind the image (shows transparency)
+        p.save()
+        p.setClipRect(r)
+        s = max(8.0, 8.0 / max(self.scene().zoom, 0.05))
+        p.fillRect(r, QColor("#ffffff"))
+        light = QColor("#d9d9d9")
+        x0, y0 = int(r.left() // s), int(r.top() // s)
+        nx, ny = int(r.width() // s) + 2, int(r.height() // s) + 2
+        if nx * ny < 40000:
+            for iy in range(ny):
+                for ix in range(nx):
+                    if (ix + iy) % 2:
+                        p.fillRect(QRectF((x0 + ix) * s, (y0 + iy) * s, s, s), light)
+        p.restore()
+
+
+class EditorTab(QWidget):
+    status = Signal(str)
+    state_changed = Signal()
+    tool_changed = Signal(str)
+    selection_changed = Signal()
+    color_picked = Signal(QColor)
+    ocr_area = Signal(QImage)
+
+    def __init__(self, image: QImage, title="Untitled", path: str | None = None, props: dict | None = None):
+        super().__init__()
+        self.path = path
+        self.title_text = title
+        self.scene = EditorScene(image)
+        if props is not None:
+            self.scene.props = props
+        self.view = CanvasView(self.scene)
+        self.history = [self.scene.snapshot()]
+        self.hidx = 0
+        self.saved_idx = 0 if path else -1
+        self._restoring = False
+
+        self.crop_bar = self._make_crop_bar()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.crop_bar)
+        lay.addWidget(self.view)
+
+        self.view.tool_request.connect(self.set_tool)
+        self.scene.committed.connect(self._on_commit)
+        self.scene.tool_finished.connect(lambda: self.set_tool("select"))
+        self.scene.selectionChanged.connect(self.selection_changed)
+        self.scene.picked.connect(self.color_picked)
+        self.scene.crop_changed.connect(self._crop_rect_changed)
+        self.scene.ocr_area.connect(lambda r: self.ocr_area.emit(self.scene.base_image.copy(r.toAlignedRect())))
+
+    # ---- crop bar ----
+    def _make_crop_bar(self):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(8, 4, 8, 4)
+        h.addWidget(QLabel("Crop:"))
+        self.spins = {}
+        for key in ("x", "y", "w", "h"):
+            sp = QSpinBox()
+            sp.setRange(0, 100000)
+            sp.setPrefix(f"{key.upper()} ")
+            sp.setSuffix(" px")
+            sp.valueChanged.connect(self._spin_changed)
+            self.spins[key] = sp
+            h.addWidget(sp)
+        ok = QPushButton("Apply crop (Enter)")
+        ok.clicked.connect(self.apply_crop)
+        no = QPushButton("Cancel (Esc)")
+        no.clicked.connect(self.cancel_crop)
+        h.addWidget(ok)
+        h.addWidget(no)
+        h.addStretch(1)
+        w.hide()
+        return w
+
+    def _crop_rect_changed(self, r: QRectF):
+        self.crop_bar.show()
+        for k, v in zip("xywh", (r.x(), r.y(), r.width(), r.height())):
+            sp = self.spins[k]
+            sp.blockSignals(True)
+            sp.setValue(int(round(v)))
+            sp.blockSignals(False)
+
+    def _spin_changed(self):
+        ci = self.scene.crop_item
+        if not ci:
+            return
+        s = {k: sp.value() for k, sp in self.spins.items()}
+        r = QRectF(s["x"], s["y"], max(1, s["w"]), max(1, s["h"])).intersected(self.scene.sceneRect())
+        ci.prepareGeometryChange()
+        ci.rect = r
+        ci.update()
+
+    def start_crop(self):
+        self.set_tool("select")
+        self.scene.start_crop()
+        self.view.setFocus()
+
+    def cancel_crop(self):
+        self.scene.clear_crop()
+        self.crop_bar.hide()
+
+    def apply_crop(self):
+        ci = self.scene.crop_item
+        if not ci:
+            return
+        r = ci.rect.toAlignedRect().intersected(self.scene.base_image.rect())
+        self.cancel_crop()
+        if r.width() < 1 or r.height() < 1:
+            return
+        self.crop_to(r)
+
+    def crop_to(self, r: QRect):
+        new = self.scene.base_image.copy(r)
+        for it in self.scene.ann_items():
+            it.moveBy(-r.x(), -r.y())
+        self.scene.set_base(new)
+        self._commit_state()
+        self.view.fit()
+        self.status.emit(f"Cropped to {r.width()} x {r.height()}")
+
+    # ---- tools ----
+    def set_tool(self, tool: str):
+        if tool == "crop":
+            self.start_crop()
+            return
+        if tool != "select" and self.scene.crop_item:
+            self.cancel_crop()
+        self.scene.tool = tool
+        self.view.viewport().setCursor(Qt.ArrowCursor if tool == "select" else Qt.CrossCursor)
+        if tool != "select":
+            self.scene.clearSelection()
+        self.tool_changed.emit(tool)
+
+    # ---- history ----
+    def _on_commit(self):
+        if not self._restoring:
+            self._commit_state()
+
+    def _commit_state(self):
+        del self.history[self.hidx + 1:]
+        self.history.append(self.scene.snapshot())
+        if len(self.history) > HISTORY_LIMIT:
+            self.history.pop(0)
+            self.saved_idx -= 1
+        self.hidx = len(self.history) - 1
+        self.state_changed.emit()
+
+    def undo(self):
+        if self.hidx > 0:
+            self.cancel_crop()
+            self.hidx -= 1
+            self._load(self.history[self.hidx])
+
+    def redo(self):
+        if self.hidx < len(self.history) - 1:
+            self.cancel_crop()
+            self.hidx += 1
+            self._load(self.history[self.hidx])
+
+    def _load(self, snap):
+        self._restoring = True
+        self.scene.restore(snap)
+        self._restoring = False
+        self.state_changed.emit()
+
+    def can_undo(self):
+        return self.hidx > 0
+
+    def can_redo(self):
+        return self.hidx < len(self.history) - 1
+
+    @property
+    def modified(self) -> bool:
+        return self.hidx != self.saved_idx
+
+    def mark_saved(self, path: str | None = None):
+        if path:
+            self.path = path
+            self.title_text = os.path.basename(path)
+        self.saved_idx = self.hidx
+        self.state_changed.emit()
+
+    def display_title(self) -> str:
+        return ("* " if self.modified else "") + self.title_text
+
+    # ---- image ----
+    def export_image(self) -> QImage:
+        return self.scene.render_image()
+
+    def image_size(self):
+        return self.scene.base_image.width(), self.scene.base_image.height()
+
+    def apply_op(self, fn, label="", flatten=False, base_only=True):
+        """fn(PIL.Image) -> PIL.Image. flatten=True bakes annotations into the image first."""
+        self.cancel_crop()
+        self._restoring = True
+        if flatten and self.scene.ann_items():
+            img = self.scene.render_image()
+            self.scene.remove_annotations()
+            self.scene.step = 1
+        else:
+            img = self.scene.base_image
+        out = fn(imaging.qimage_to_pil(img))
+        self.scene.set_base(imaging.pil_to_qimage(out))
+        self._restoring = False
+        self._commit_state()
+        if label:
+            self.status.emit(label)
+
+    def replace_image(self, img: QImage):
+        self._restoring = True
+        self.scene.remove_annotations()
+        self.scene.set_base(img)
+        self._restoring = False
+        self._commit_state()
+        self.view.fit()
+
+    def apply_props(self, **kw):
+        sel = [i for i in self.scene.selectedItems() if isinstance(i, (AnnBase, TextItem))]
+        for it in sel:
+            it.set_props(**kw)
+        if sel:
+            self.scene.commit()
+
+    def selected_item(self):
+        sel = [i for i in self.scene.selectedItems() if isinstance(i, (AnnBase, TextItem))]
+        return sel[0] if len(sel) == 1 else None
+
+    def duplicate_selected(self):
+        new = []
+        for it in [i for i in self.scene.selectedItems() if isinstance(i, (AnnBase, TextItem))]:
+            c = item_from_dict(it.to_dict())
+            c.setZValue(self.scene.next_z())
+            self.scene.addItem(c)
+            c.moveBy(16, 16)
+            new.append(c)
+        if new:
+            self.scene.clearSelection()
+            for c in new:
+                c.setSelected(True)
+            self.scene.commit()
+
+    def add_rect_items(self, rects, kind="blur", props=None, pad=3.0):
+        """Add several rectangle annotations at once (one undo step)."""
+        p = dict(self.scene.props)
+        p.update(props or {})
+        for (x, y, w, h) in rects:
+            it = RectItem(kind, p, QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad))
+            it.setZValue(self.scene.next_z())
+            self.scene.addItem(it)
+        if rects:
+            self.scene.commit()
+
+    def add_translation_overlays(self, lines):
+        """lines: [(rect (x,y,w,h), translated text)] - paints a background box + text over each line."""
+        from PySide6.QtGui import QFont, QFontMetricsF
+        img = self.scene.base_image
+        for (x, y, w, h), text in lines:
+            if not text.strip():
+                continue
+            # sample the background colour around the line
+            pts = [(x - 2, y - 2), (x + w + 2, y - 2), (x - 2, y + h + 2), (x + w + 2, y + h + 2), (x + w / 2, y - 2),
+                   (x + w / 2, y + h + 2)]
+            cols = [img.pixelColor(int(min(max(px, 0), img.width() - 1)), int(min(max(py, 0), img.height() - 1))) for px, py in pts]
+            r = sum(c.red() for c in cols) // len(cols)
+            g = sum(c.green() for c in cols) // len(cols)
+            b = sum(c.blue() for c in cols) // len(cols)
+            bg = QColor(r, g, b)
+            fg = QColor("#000000") if bg.lightness() > 128 else QColor("#ffffff")
+            box = RectItem("redact", {"color": bg.name(), "opacity": 100}, QRectF(x - 3, y - 2, w + 6, h + 4))
+            box.setZValue(self.scene.next_z())
+            self.scene.addItem(box)
+            size = max(8, int(h * 0.85))
+            f = QFont("Segoe UI")
+            f.setPixelSize(size)
+            while size > 8 and QFontMetricsF(f).horizontalAdvance(text) > w * 1.35:
+                size -= 1
+                f.setPixelSize(size)
+            ti = TextItem({"color": fg.name(), "font_size": size, "bold": False, "opacity": 100}, text)
+            ti.setPos(x - 2, y + (h - QFontMetricsF(f).height()) / 2 - 4)
+            ti.setZValue(self.scene.next_z())
+            self.scene.addItem(ti)
+        self.scene.commit()
+
+    def select_all(self):
+        for it in self.scene.ann_items():
+            it.setSelected(True)
+
+    def keyPressEvent(self, e):
+        if self.scene.crop_item:
+            if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self.apply_crop()
+                return
+            if e.key() == Qt.Key_Escape:
+                self.cancel_crop()
+                return
+        super().keyPressEvent(e)
