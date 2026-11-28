@@ -48,9 +48,13 @@ class AudioSource(threading.Thread):
 
     def run(self):
         try:
+            if os.name == "nt":                       # keep the reader ahead of the video capture on a busy PC
+                import ctypes
+                k = ctypes.windll.kernel32
+                k.SetThreadPriority(k.GetCurrentThread(), 2)
             rec_cm = self.open_recorder()
             with rec_cm as rec:
-                n = SR // 10
+                n = SR // 4
                 got = 0
                 while not self.stop_flag.is_set():
                     data = rec.record(numframes=n)
@@ -64,7 +68,9 @@ class AudioSource(threading.Thread):
                         self.first_t = max(0.0, now - len(data) / SR)
                     start_pos = now - len(data) / SR - self.first_t
                     gap = int(start_pos * SR) - got
-                    if gap > SR // 20:                      # nothing was delivered for a while -> pad silence
+                    # Only a long hole (loopback delivers nothing while nothing plays) is padded with silence.
+                    # A chunk that merely arrived late still continues the sound - padding there made it choppy.
+                    if gap > int(SR * 0.6):
                         self.chunks.append(np.zeros((gap, CH), np.float32))
                         got += gap
                     self.chunks.append(data)

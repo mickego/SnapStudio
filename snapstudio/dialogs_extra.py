@@ -80,7 +80,8 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     w = QWidget(); f = QFormLayout(w)
     f.addRow("Recording format:", b.combo("record.format", [("gif", "Animated GIF"), ("mp4", "MP4 video")]))
     f.addRow("Frames per second:", b.spin("record.fps", 1, 30))
-    f.addRow("Max length:", b.spin("record.max_seconds", 3, 3600, " s"))
+    f.addRow("Max length (GIF):", b.spin("record.max_seconds", 3, 3600, " s"))
+    f.addRow("Max length (MP4, 0 = no limit):", b.spin("record.max_seconds_mp4", 0, 86400, " s"))
     f.addRow("GIF max width:", b.spin("record.gif_width", 200, 3000, " px"))
     from . import recaudio
     dev = recaudio.list_devices()

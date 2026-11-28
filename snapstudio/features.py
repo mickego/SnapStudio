@@ -375,7 +375,7 @@ class FeaturesMixin:
         rc = self.cfg.get("record")
         fmt = self._pending_fmt or rc["format"]
         path = self.make_filename("mp4" if fmt == "mp4" else "gif")
-        rec = Recorder(rect, path, fmt, rc["fps"], rc["max_seconds"], rc["gif_width"], self, opts=rc)
+        rec = Recorder(rect, path, fmt, rc["fps"], rc["max_seconds"] if fmt == "gif" else rc.get("max_seconds_mp4", 0), rc["gif_width"], self, opts=rc)
         rec.finished.connect(self._rec_done)
         rec.tick.connect(self._rec_tick)
         try:

@@ -543,5 +543,7 @@
 "Show until": "Visa till",
 "Fade in duration": "Tid för intoning",
 "Fade out duration": "Tid för uttoning",
-"Opacity of the item (when fully visible)": "Objektets genomskinlighet (när det syns helt)"
+"Opacity of the item (when fully visible)": "Objektets genomskinlighet (när det syns helt)",
+"Max length (GIF):": "Max längd (GIF):",
+"Max length (MP4, 0 = no limit):": "Max längd (MP4, 0 = ingen gräns):"
 }

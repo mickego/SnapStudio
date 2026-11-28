@@ -124,7 +124,7 @@ class Recorder(QObject):
             self.stop(f"Recording error: {e}")
             return
         self.tick.emit(t)
-        if t >= self.max_seconds:
+        if self.max_seconds and t >= self.max_seconds:
             self.stop("Time limit reached.")
 
     def stop(self, msg="Recording stopped."):
