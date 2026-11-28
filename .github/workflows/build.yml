@@ -49,8 +49,24 @@ jobs:
           name: SnapStudio-windows
           path: dist/SnapStudio.exe
 
-      - name: Attach to release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Release name
+        id: rel
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "pre=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=build-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "pre=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: SnapStudio ${{ steps.rel.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ steps.rel.outputs.pre == 'true' }}
+          generate_release_notes: true
           files: dist/SnapStudio.exe
