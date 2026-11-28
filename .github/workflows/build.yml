@@ -40,7 +40,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name SnapStudio --icon assets/icon.ico
-          --collect-all winrt --collect-submodules winrt --collect-all imageio_ffmpeg
+          --collect-all winrt --collect-submodules winrt --collect-all imageio_ffmpeg --add-data "snapstudio/lang;snapstudio/lang"
           --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml
           SnapStudio.py
 
