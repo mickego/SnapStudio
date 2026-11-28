@@ -4,7 +4,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller
 python make_icon.py
 pyinstaller --noconfirm --clean --onefile --windowed --name SnapStudio --icon assets\icon.ico ^
-  --collect-all winrt --collect-submodules winrt --collect-all imageio_ffmpeg ^
+  --collect-all winrt --collect-submodules winrt --collect-all imageio_ffmpeg --add-data "snapstudio\lang;snapstudio\lang" ^
   --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.Qt3DCore ^
   SnapStudio.py
 echo.

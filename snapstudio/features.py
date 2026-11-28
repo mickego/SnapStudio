@@ -81,7 +81,6 @@ class FeaturesMixin:
         self.a_effects = A("Apply effects / watermark now", self.apply_effects_now)
         self.a_sh_copy = A("Copy file to clipboard (paste into mail/chat)", self.share_copy_file)
         self.a_sh_up = A("Upload and copy link", self.share_upload)
-        self.a_sh_ha = A("Send Home Assistant notification", self.share_ha)
         self.a_sh_mail = A("E-mail...", self.share_mail)
 
     def add_feature_menus(self):
@@ -98,7 +97,7 @@ class FeaturesMixin:
         m.addActions([self.a_mask, self.a_translate, self.a_effects])
         m = self._menu("File")
         sh = QMenu("Share", m)
-        sh.addActions([self.a_sh_copy, self.a_sh_up, self.a_sh_ha, self.a_sh_mail])
+        sh.addActions([self.a_sh_copy, self.a_sh_up, self.a_sh_mail])
         m.insertMenu(self.a_close, sh)
         m.insertAction(self.a_close, self.a_t2i)
         m.insertSeparator(self.a_close)
@@ -282,7 +281,11 @@ class FeaturesMixin:
         if not e:
             return
         if e.get("kind") == "video" and e.get("out") and os.path.exists(e["out"]):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(e["out"]))
+            from . import videoengine as ve
+            if ve.ffmpeg_exe():
+                self.open_video(e["out"])
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(e["out"]))
             return
         for i in range(self.tabs.count()):
             if getattr(self.tabs.widget(i), "history_id", None) == eid:
@@ -372,7 +375,7 @@ class FeaturesMixin:
         rc = self.cfg.get("record")
         fmt = self._pending_fmt or rc["format"]
         path = self.make_filename("mp4" if fmt == "mp4" else "gif")
-        rec = Recorder(rect, path, fmt, rc["fps"], rc["max_seconds"], rc["gif_width"], self)
+        rec = Recorder(rect, path, fmt, rc["fps"], rc["max_seconds"], rc["gif_width"], self, opts=rc)
         rec.finished.connect(self._rec_done)
         rec.tick.connect(self._rec_tick)
         try:
@@ -406,7 +409,7 @@ class FeaturesMixin:
         thumb = self._rec_first if self._rec_first is not None else QImage(160, 100, QImage.Format_RGB32)
         self._history_add(thumb, os.path.basename(path), "video", path)
         self._toast = Toast(thumb, "Recording saved", os.path.basename(path) + "<br>" + msg)
-        self._toast.clicked.connect(lambda p=path: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
+        self._toast.clicked.connect(lambda p=path: self.open_video(p))
         self._toast.show()
 
     # ------------------------------------------------------------------ automatic series
@@ -538,15 +541,6 @@ class FeaturesMixin:
         self.statusBar().showMessage("Uploading...", 0)
         self._run_job(share.upload_http, (p, s), lambda link: (QApplication.clipboard().setText(link),
                                                                 self._notify("Uploaded", f"Link copied: {link}")))
-
-    def share_ha(self):
-        t = self.cur()
-        if not t:
-            return
-        msg, ok = QInputDialog.getText(self, "Home Assistant", "Message:", text=f"New screenshot: {t.title_text}")
-        if ok:
-            s = dict(self.cfg.get("share"))
-            self._run_job(share.ha_notify, (s, "SnapStudio", msg), lambda _: self._notify("Sent", "Notification sent to Home Assistant."))
 
     def share_mail(self):
         t = self.cur()

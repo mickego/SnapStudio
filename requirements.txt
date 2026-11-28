@@ -10,3 +10,4 @@ winrt-Windows.Graphics.Imaging; sys_platform == "win32"
 winrt-Windows.Media.Ocr; sys_platform == "win32"
 winrt-Windows.Storage.Streams; sys_platform == "win32"
 imageio-ffmpeg>=0.4.9   # MP4 screen recording (bundles ffmpeg)
+soundcard>=0.4.3   # optional: sound (microphone / system audio) in screen recordings

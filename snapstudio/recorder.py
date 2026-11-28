@@ -7,7 +7,7 @@ from PIL import Image
 from PySide6.QtCore import QObject, QRect, QThread, QTimer, Signal
 from PySide6.QtGui import QImage
 
-from . import imaging
+from . import imaging, recaudio, recinput
 from .capture import grab_rect_fast
 
 
@@ -43,9 +43,14 @@ class Recorder(QObject):
     tick = Signal(float)
     finished = Signal(str, str)    # path or "", message
 
-    def __init__(self, rect: QRect, path: str, fmt="gif", fps=10, max_seconds=60, gif_width=800, parent=None):
+    def __init__(self, rect: QRect, path: str, fmt="gif", fps=10, max_seconds=60, gif_width=800, parent=None, opts=None):
         super().__init__(parent)
+        self.opts = dict(opts or {})
         self.rect, self.path, self.fmt = QRect(rect), path, fmt
+        self.video_path = path
+        self.tracker = None
+        self.sources = []
+        self.audio_note = ""
         if fmt == "mp4":   # even dimensions for yuv420p
             self.rect.setWidth(self.rect.width() & ~1)
             self.rect.setHeight(self.rect.height() & ~1)
@@ -67,12 +72,30 @@ class Recorder(QObject):
                 self.finished.emit("", "MP4 needs the 'imageio-ffmpeg' package (pip install imageio-ffmpeg).")
                 return False
             w, h = self.rect.width(), self.rect.height()
+            if self.opts.get("audio_mic") or self.opts.get("audio_sys"):
+                self.video_path = self.path + ".video.mp4"
             cmd = [exe, "-y", "-loglevel", "error", "-use_wallclock_as_timestamps", "1", "-f", "rawvideo",
                    "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i", "-", "-vf", f"fps={self.fps}", "-c:v", "libx264",
-                   "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", self.path]
+                   "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", self.video_path]
             flags = 0x08000000 if os.name == "nt" else 0
             self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
         self.t0 = time.time()
+        o = self.opts
+        if o.get("clicks") or o.get("keys") or o.get("cursor"):
+            self.tracker = recinput.InputTracker(self.t0, bool(o.get("clicks")), bool(o.get("keys")),
+                                                 bool(o.get("keys_all")), bool(o.get("cursor")))
+            self.tracker.start()
+        if self.fmt == "mp4" and (o.get("audio_mic") or o.get("audio_sys")):
+            if not recaudio.available():
+                self.audio_note = "Sound needs the 'soundcard' package (pip install soundcard) - recorded without sound."
+            else:
+                base = self.path + ".audio"
+                if o.get("audio_sys"):
+                    self.sources.append(recaudio.system_source(base + "_sys.wav", self.t0, o.get("sys_device", "")))
+                if o.get("audio_mic"):
+                    self.sources.append(recaudio.mic_source(base + "_mic.wav", self.t0, o.get("mic_device", "")))
+                for src in self.sources:
+                    src.start()
         self.active = True
         self.timer.start()
         self._grab()
@@ -84,6 +107,9 @@ class Recorder(QObject):
         t = time.time() - self.t0
         try:
             img = grab_rect_fast(self.rect)
+            if self.tracker is not None:
+                ev, pos = self.tracker.snapshot()
+                recinput.draw_overlay(img, self.rect, t, ev, pos, cursor=bool(self.opts.get("cursor")))
             if self.fmt == "mp4":
                 if img.size() != self.rect.size():
                     img = img.scaled(self.rect.size())
@@ -106,6 +132,9 @@ class Recorder(QObject):
             return
         self.active = False
         self.timer.stop()
+        total = time.time() - self.t0
+        if self.tracker is not None:
+            self.tracker.stop()
         if self.fmt == "mp4":
             try:
                 self.proc.stdin.close()
@@ -113,7 +142,11 @@ class Recorder(QObject):
                 err = self.proc.stderr.read().decode("utf-8", "replace")
             except Exception as e:  # noqa
                 err = str(e)
-            ok = os.path.exists(self.path) and os.path.getsize(self.path) > 0
+            ok = os.path.exists(self.video_path) and os.path.getsize(self.video_path) > 0
+            if ok and self.sources:
+                ok, msg = self._add_sound(total, msg)
+            elif ok and self.audio_note:
+                msg += " " + self.audio_note
             self.finished.emit(self.path if ok else "", msg if ok else f"ffmpeg failed: {err[-300:]}")
         else:
             if not self.frames:
@@ -123,6 +156,33 @@ class Recorder(QObject):
             self._enc.done.connect(lambda p: self.finished.emit(p, msg + f" {len(self.frames)} frames."))
             self._enc.error.connect(lambda e: self.finished.emit("", f"GIF encoding failed: {e}"))
             self._enc.start()
+
+    def _add_sound(self, total: float, msg: str):
+        wavs, errs = [], []
+        for src in self.sources:
+            path = src.finish(total)
+            if path:
+                wavs.append((path, src.first_t or 0.0))
+            elif src.error:
+                errs.append(src.error)
+        ok, note = True, ""
+        if wavs:
+            good, text = recaudio.mux(ffmpeg_exe(), self.video_path, wavs, self.path)
+            if good:
+                msg += " With sound."
+            else:
+                errs.append(text)
+                os.replace(self.video_path, self.path)
+        else:
+            os.replace(self.video_path, self.path)
+        if errs:
+            msg += " No sound: " + errs[0][:120]
+        for f in [w for w, _ in wavs] + ([self.video_path] if os.path.exists(self.video_path) else []):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        return os.path.exists(self.path), msg
 
     def first_frame(self) -> QImage:
         return grab_rect_fast(self.rect)

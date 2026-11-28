@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDia
 
 from . import imaging, ocr
 from .config import HOTKEY_LABELS
+from .theme import current
 
 
 def buttons(dlg, ok="OK"):
@@ -32,7 +33,9 @@ class ColorButton(QPushButton):
         self._paint()
 
     def _paint(self):
-        self.setStyleSheet(f"background:{self.color.name()}; border:1px solid #888; min-height:18px;")
+        self.setStyleSheet(f"QPushButton{{background:{self.color.name()}; border:2px solid {current()['border']}; "
+                           f"border-radius:8px; min-height:18px; padding:0;}} "
+                           f"QPushButton:hover{{border-color:{current()['accent']};}}")
 
     def set_color(self, c):
         self.color = QColor(c)
@@ -54,6 +57,7 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Settings")
         self.setMinimumWidth(560)
         tabs = QTabWidget()
+        self.tabs = tabs
         lay = QVBoxLayout(self)
         lay.addWidget(tabs)
         lay.addWidget(buttons(self, "Save"))
@@ -92,8 +96,17 @@ class SettingsDialog(QDialog):
         self.autostart = QCheckBox("Start with Windows"); self.autostart.setChecked(cfg.get("autostart"))
         for w in (self.adjust, self.magn, self.sticky, self.tray, self.start_min, self.autostart):
             f.addRow(w)
-        self.theme = QComboBox(); self.theme.addItems(["dark", "light"]); self.theme.setCurrentText(cfg.get("theme"))
+        self.theme = QComboBox(); self.theme.addItems(["dark", "light", "auto"]); self.theme.setCurrentText(cfg.get("theme"))
         f.addRow("Theme:", self.theme)
+        from .theme import ACCENTS
+        self.accent = QComboBox(); self.accent.addItems(list(ACCENTS)); self.accent.setCurrentText(cfg.get("accent"))
+        f.addRow("Accent colour:", self.accent)
+        from . import i18n
+        self.lang = QComboBox()
+        for code, name in i18n.available():
+            self.lang.addItem(name, code)
+        self.lang.setCurrentIndex(max(0, self.lang.findData(i18n.language())))
+        f.addRow("Language:", self.lang)
         tabs.addTab(g, "General")
 
         # --- hotkeys
@@ -137,6 +150,13 @@ class SettingsDialog(QDialog):
         tabs.addTab(o, "OCR")
         from .dialogs_extra import build_extra_tabs
         self.binder = build_extra_tabs(tabs, cfg)
+        from .ai_settings import AiSettingsTab
+        self.ai_tab = AiSettingsTab(cfg)
+        tabs.addTab(self.ai_tab, "Gemini AI")
+
+    def show_tab(self, name: str):
+        if name == "ai":
+            self.tabs.setCurrentWidget(self.ai_tab)
 
     def _browse(self):
         d = QFileDialog.getExistingDirectory(self, "Save folder", self.save_dir.text())
@@ -158,6 +178,9 @@ class SettingsDialog(QDialog):
         c.set("sticky_tools", self.sticky.isChecked()); c.set("minimize_to_tray", self.tray.isChecked())
         c.set("start_minimized", self.start_min.isChecked()); c.set("autostart", self.autostart.isChecked())
         c.set("theme", self.theme.currentText())
+        c.set("accent", self.accent.currentText())
+        c.set("language", self.lang.currentData())
+        self.ai_tab.apply()
         for k, ke in self.keys.items():
             c.set(f"hotkeys.{k}", ke.keySequence().toString())
         c.set("ocr.engine", self.o_engine.currentData())
@@ -323,7 +346,7 @@ class OcrDialog(QDialog):
         top.addWidget(QLabel("Language:")); top.addWidget(self.lang, 1); top.addWidget(self.up)
         run = QPushButton("Recognise"); run.clicked.connect(self.run_ocr); top.addWidget(run)
         lay.addLayout(top)
-        prev = QLabel(); prev.setAlignment(Qt.AlignCenter); prev.setStyleSheet("background:#222;")
+        prev = QLabel(); prev.setAlignment(Qt.AlignCenter); prev.setStyleSheet("background:#101216; border-radius:10px;")
         pm = QPixmap.fromImage(img)
         prev.setPixmap(pm.scaled(680, 130, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         lay.addWidget(prev)

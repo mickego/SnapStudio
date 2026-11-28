@@ -6,6 +6,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import APP_NAME
+from . import i18n
 from .config import Config, data_dir
 from .icons import icon
 from .mainwindow import MainWindow
@@ -34,7 +35,9 @@ def main(argv=None):
     lock.tryLock(100)
 
     cfg = Config()
-    apply_theme(app, cfg.get("theme"))
+    i18n.init(cfg)
+    i18n.install(app)
+    apply_theme(app, cfg.get("theme"), cfg.get("accent"))
     win = MainWindow(cfg)
     server = QLocalServer()
     QLocalServer.removeServer(SERVER)

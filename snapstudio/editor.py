@@ -8,9 +8,11 @@ from PySide6.QtWidgets import (QGraphicsPixmapItem, QGraphicsScene, QGraphicsVie
                                QPushButton, QSpinBox, QVBoxLayout, QWidget, QApplication)
 
 from . import imaging
-from .items import (AnnBase, LineItem, PathItem, RectItem, TextItem, item_from_dict, snap_angle, HANDLE_PX)
+from .items import (AnnBase, BubbleItem, LineItem, PathItem, PolyItem, RectItem, SpotlightItem, TextItem, item_from_dict,
+                    snap_angle, HANDLE_PX)
 
 RECT_TOOLS = ("rect", "ellipse", "highlight", "redact", "blur")
+SPOT_TOOLS = ("spotlight", "spotlight_oval")
 HISTORY_LIMIT = 80
 
 
@@ -138,6 +140,9 @@ class EditorScene(QGraphicsScene):
         self.sticky = False
         self._z = 1.0
         self._creating = None
+        self._poly = None
+        self._erasing = False
+        self._erased = False
         self._start = QPointF()
         self.crop_item: CropItem | None = None
         self.set_base(image)
@@ -245,6 +250,79 @@ class EditorScene(QGraphicsScene):
             p["color"] = "#000000"
         return p
 
+    def mouseDoubleClickEvent(self, e):
+        if self._poly is not None:
+            self.finish_poly()
+            e.accept()
+            return
+        super().mouseDoubleClickEvent(e)
+
+    def finish_poly(self, cancel=False):
+        """Ends a polygon/curve that is being clicked together (double-click / Enter / tool change)."""
+        it = self._poly
+        if it is None:
+            return
+        self._poly = None
+        pts = it.pts[:-1]                       # the last point is only the moving preview
+        need = 3 if it.kind == "polygon" else 2
+        if cancel or len(pts) < need:
+            self.removeItem(it)
+            return
+        it.building = False
+        it.set_points(pts)
+        self._finish_item(it)
+
+    # ---- smart eraser: removes touched objects, cuts pen strokes only where you touch them
+    def _erase_at(self, p: QPointF):
+        r = max(6.0, float(self.props.get("width", 4)) * 2 + 4)
+        for it in self.ann_items():
+            if not it.isVisible():
+                continue
+            local = it.mapFromScene(p)
+            if isinstance(it, PathItem):
+                pts = self._dense(it.pts, r / 2)
+                keep, segs, cur = False, [], []
+                for q in pts:
+                    if math.hypot(q.x() - local.x(), q.y() - local.y()) < r:
+                        keep = True
+                        if len(cur) > 1:
+                            segs.append(cur)
+                        cur = []
+                    else:
+                        cur.append(q)
+                if not keep:
+                    continue
+                if len(cur) > 1:
+                    segs.append(cur)
+                d = it.to_dict()
+                z = it.zValue()
+                self.removeItem(it)
+                for seg in segs:
+                    n = PathItem(d["kind"], d["props"], seg)
+                    n.setPos(*d["pos"])
+                    n.setZValue(z)
+                    self.addItem(n)
+                self._erased = True
+            else:
+                hit = QRectF(local.x() - r / 2, local.y() - r / 2, r, r)
+                if it.shape().intersects(hit):
+                    self.removeItem(it)
+                    self._erased = True
+
+    @staticmethod
+    def _dense(pts, step):
+        out = []
+        for i, q in enumerate(pts):
+            out.append(QPointF(q))
+            if i + 1 < len(pts):
+                n = pts[i + 1]
+                dist = math.hypot(n.x() - q.x(), n.y() - q.y())
+                k = int(dist // max(step, 1))
+                for j in range(1, k + 1):
+                    t = j / (k + 1)
+                    out.append(QPointF(q.x() + (n.x() - q.x()) * t, q.y() + (n.y() - q.y()) * t))
+        return out
+
     def _finish_item(self, item):
         item.setSelected(True)
         self.commit()
@@ -267,6 +345,30 @@ class EditorScene(QGraphicsScene):
         props = self.props_for(t)
         if t in RECT_TOOLS:
             it = RectItem(t, props, QRectF(p, p))
+        elif t in SPOT_TOOLS:
+            props["oval"] = t == "spotlight_oval"
+            it = SpotlightItem(props, QRectF(p, p))
+        elif t in ("curve", "polygon"):
+            if self._poly is None:
+                it = PolyItem(t, props, [p, QPointF(p)])
+                it.building = True
+                it.setZValue(self.next_z())
+                self.addItem(it)
+                self._poly = it
+            else:
+                pts = self._poly.pts
+                pts[-1] = QPointF(p)
+                pts.append(QPointF(p))
+                self._poly.set_points(pts)
+            return
+        elif t == "eraser":
+            self.clearSelection()
+            self._erasing, self._erased = True, False
+            self._erase_at(p)
+            return
+        elif t == "bubble":
+            props["text"] = "Text"
+            it = BubbleItem(props, QRectF(p, p))
         elif t == "step":
             props["number"] = self.step
             size = max(30, props.get("font_size", 28) * 1.3)
@@ -308,6 +410,19 @@ class EditorScene(QGraphicsScene):
     def mouseMoveEvent(self, e):
         self.pos_changed.emit(e.scenePos())
         it = self._creating
+        if self._erasing:
+            self._erase_at(e.scenePos())
+            e.accept()
+            return
+        if self._poly is not None:
+            pts = self._poly.pts
+            q = e.scenePos()
+            if e.modifiers() & Qt.ShiftModifier and len(pts) > 1:
+                q = snap_angle(pts[-2], q)
+            pts[-1] = QPointF(q)
+            self._poly.set_points(pts)
+            e.accept()
+            return
         if it is None:
             super().mouseMoveEvent(e)
             return
@@ -332,6 +447,15 @@ class EditorScene(QGraphicsScene):
 
     def mouseReleaseEvent(self, e):
         it = self._creating
+        if self._erasing:
+            self._erasing = False
+            if self._erased:
+                self.commit()
+            e.accept()
+            return
+        if self._poly is not None:
+            e.accept()
+            return
         if it is None:
             super().mouseReleaseEvent(e)
             return
@@ -359,7 +483,8 @@ class EditorScene(QGraphicsScene):
 
 TOOL_KEYS = {Qt.Key_V: "select", Qt.Key_P: "pen", Qt.Key_M: "marker", Qt.Key_L: "line", Qt.Key_A: "arrow",
              Qt.Key_R: "rect", Qt.Key_E: "ellipse", Qt.Key_T: "text", Qt.Key_N: "step", Qt.Key_H: "highlight",
-             Qt.Key_B: "blur", Qt.Key_X: "redact", Qt.Key_C: "crop", Qt.Key_I: "picker", Qt.Key_O: "ocr"}
+             Qt.Key_B: "blur", Qt.Key_X: "redact", Qt.Key_C: "crop", Qt.Key_I: "picker", Qt.Key_O: "ocr", Qt.Key_U: "bubble",
+             Qt.Key_J: "curve", Qt.Key_G: "polygon", Qt.Key_S: "spotlight", Qt.Key_Z: "spotlight_oval", Qt.Key_Q: "eraser"}
 
 
 class CanvasView(QGraphicsView):
@@ -458,6 +583,9 @@ class CanvasView(QGraphicsView):
             super().keyPressEvent(e)
             return
         k = e.key()
+        if sc._poly is not None and k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
+            sc.finish_poly(cancel=(k == Qt.Key_Escape))
+            return
         if k == Qt.Key_Space and not e.isAutoRepeat():
             self._space = True
             self.viewport().setCursor(Qt.OpenHandCursor)
@@ -486,7 +614,8 @@ class CanvasView(QGraphicsView):
         super().keyReleaseEvent(e)
 
     def drawBackground(self, p: QPainter, rect: QRectF):
-        p.fillRect(rect, QColor("#262626"))
+        from .theme import current
+        p.fillRect(rect, QColor(current()["canvas"]))
         r = self.scene().sceneRect()
         # checkerboard behind the image (shows transparency)
         p.save()
@@ -516,7 +645,7 @@ class EditorTab(QWidget):
         super().__init__()
         self.path = path
         self.title_text = title
-        self.scene = EditorScene(image)
+        self.scene = self.make_scene(image)
         if props is not None:
             self.scene.props = props
         self.view = CanvasView(self.scene)
@@ -539,6 +668,9 @@ class EditorTab(QWidget):
         self.scene.picked.connect(self.color_picked)
         self.scene.crop_changed.connect(self._crop_rect_changed)
         self.scene.ocr_area.connect(lambda r: self.ocr_area.emit(self.scene.base_image.copy(r.toAlignedRect())))
+
+    def make_scene(self, image: QImage) -> EditorScene:
+        return EditorScene(image)
 
     # ---- crop bar ----
     def _make_crop_bar(self):
@@ -618,6 +750,7 @@ class EditorTab(QWidget):
             return
         if tool != "select" and self.scene.crop_item:
             self.cancel_crop()
+        self.scene.finish_poly()
         self.scene.tool = tool
         self.view.viewport().setCursor(Qt.ArrowCursor if tool == "select" else Qt.CrossCursor)
         if tool != "select":
@@ -716,7 +849,10 @@ class EditorTab(QWidget):
             self.scene.commit()
 
     def selected_item(self):
-        sel = [i for i in self.scene.selectedItems() if isinstance(i, (AnnBase, TextItem))]
+        try:
+            sel = [i for i in self.scene.selectedItems() if isinstance(i, (AnnBase, TextItem))]
+        except RuntimeError:      # scene destroyed while closing
+            return None
         return sel[0] if len(sel) == 1 else None
 
     def duplicate_selected(self):

@@ -606,8 +606,317 @@ class TextItem(QGraphicsTextItem):
         return it
 
 
+# =============================================================================== speech bubble
+class BubbleItem(RectItem):
+    """Speech bubble: rounded box with a pointer ("tail") and editable text."""
+
+    def __init__(self, props: dict, rect: QRectF | None = None, tail: QPointF | None = None):
+        props = dict(props)
+        props.setdefault("text", "Text")
+        super().__init__("bubble", props, rect)
+        self.tail = QPointF(tail) if tail is not None else None
+
+    def tail_pt(self) -> QPointF:
+        if self.tail is not None:
+            return self.tail
+        r = self.rect
+        return QPointF(r.left() + r.width() * 0.28, r.bottom() + max(26.0, r.height() * 0.45))
+
+    def handles(self) -> dict:
+        h = super().handles()
+        h["tail"] = self.tail_pt()
+        return h
+
+    def boundingRect(self) -> QRectF:
+        return self.rect.united(QRectF(self.tail_pt(), self.tail_pt())).adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
+
+    def outline_path(self) -> QPainterPath:
+        r = self.rect
+        rad = max(4.0, min(r.width(), r.height()) * 0.22, 0) if min(r.width(), r.height()) > 8 else 2.0
+        body = QPainterPath()
+        body.addRoundedRect(r, rad, rad)
+        t = self.tail_pt()
+        if r.contains(t):
+            return body
+        c = r.center()
+        dx, dy = t.x() - c.x(), t.y() - c.y()
+        horizontal = abs(dx) / max(r.width(), 1) > abs(dy) / max(r.height(), 1)
+        tri = QPolygonF()
+        if horizontal:
+            x = r.right() if dx > 0 else r.left()
+            span = min(r.height() * 0.5, 36.0)
+            yc = min(max(t.y(), r.top() + rad + span / 2), r.bottom() - rad - span / 2) if r.height() > rad * 2 + span else c.y()
+            ix = -2.0 if dx > 0 else 2.0
+            tri << QPointF(x + ix, yc - span / 2) << t << QPointF(x + ix, yc + span / 2)
+        else:
+            y = r.bottom() if dy > 0 else r.top()
+            span = min(r.width() * 0.5, 36.0)
+            xc = min(max(t.x(), r.left() + rad + span / 2), r.right() - rad - span / 2) if r.width() > rad * 2 + span else c.x()
+            iy = -2.0 if dy > 0 else 2.0
+            tri << QPointF(xc - span / 2, y + iy) << t << QPointF(xc + span / 2, y + iy)
+        tp = QPainterPath()
+        tp.addPolygon(tri)
+        tp.closeSubpath()
+        return body.united(tp)
+
+    def shape(self) -> QPainterPath:
+        path = self.outline_path()
+        if self.isSelected():
+            for pt in self.handles().values():
+                path.addRect(self.handle_rect(pt))
+        return path
+
+    def paint(self, p: QPainter, option, widget=None):
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w = self.props.get("width", 4)
+        fill = qcolor(self.props.get("fill", "#ffffff"), 255)
+        outline = qcolor(self.props.get("color", "#e53935"))
+        path = self.outline_path()
+        p.setBrush(fill)
+        p.setPen(QPen(outline, max(1, min(w, 8)), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(path)
+        f = QFont("Segoe UI")
+        f.setPixelSize(int(self.props.get("font_size", 28) * 0.8) or 12)
+        f.setBold(bool(self.props.get("bold", True)))
+        p.setFont(f)
+        p.setPen(QColor("#111111") if fill.lightness() > 140 else QColor("#ffffff"))
+        pad = 8
+        p.drawText(self.rect.adjusted(pad, pad, -pad, -pad), Qt.AlignCenter | Qt.TextWordWrap,
+                   self.props.get("text", ""))
+        if self.isSelected():
+            z = zoom_of(self)
+            p.setPen(QPen(QColor("#1565c0"), 1.0 / z, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self.rect)
+            for name, pt in self.handles().items():
+                if name == "tail":
+                    s = HANDLE_PX / z
+                    p.setPen(QPen(QColor("#1565c0"), 1.2 / z)); p.setBrush(QColor("#ffeb3b"))
+                    p.drawEllipse(QRectF(pt.x() - s / 2, pt.y() - s / 2, s, s))
+                else:
+                    self.draw_handle(p, pt)
+
+    def hoverMoveEvent(self, e):
+        h = self.handle_at(e.pos())
+        self.setCursor(Qt.PointingHandCursor if h == "tail" else (CURSORS[h] if h else Qt.SizeAllCursor))
+        QGraphicsItem.hoverMoveEvent(self, e)
+
+    def resize_to(self, pos: QPointF, keep_square=False):
+        if self._h == "tail":
+            self.prepareGeometryChange()
+            self.tail = QPointF(pos)
+            self.update()
+            return
+        super().resize_to(pos, keep_square)
+
+    def mouseDoubleClickEvent(self, e):
+        from PySide6.QtWidgets import QInputDialog
+        text, ok = QInputDialog.getMultiLineText(None, "Speech bubble", "Text:", self.props.get("text", ""))
+        if ok:
+            self.set_props(text=text)
+            self.commit()
+        e.accept()
+
+    def to_dict(self):
+        d = super().to_dict()
+        d["tail"] = None if self.tail is None else [self.tail.x(), self.tail.y()]
+        return d
+
+    @staticmethod
+    def from_dict(d):
+        t = d.get("tail")
+        it = BubbleItem(d["props"], QRectF(*d["rect"]), QPointF(*t) if t else None)
+        it._restore_base(d)
+        return it
+
+
+# =============================================================================== polygon / curve
+class PolyItem(AnnBase):
+    """Click-by-click shapes: 'curve' (smooth open line through the points) and 'polygon' (closed, optional fill)."""
+
+    def __init__(self, kind: str, props: dict, pts=None):
+        self.kind = kind
+        super().__init__(props)
+        self.pts = [QPointF(p) for p in (pts or [])]
+        self.building = False
+        self._drag = None
+        self._path = QPainterPath()
+        self._rebuild()
+
+    def _rebuild(self):
+        pts = self.pts
+        path = QPainterPath()
+        if pts:
+            path.moveTo(pts[0])
+            if self.kind == "curve" and len(pts) > 2:
+                for i in range(len(pts) - 1):
+                    p0 = pts[i - 1] if i > 0 else pts[i]
+                    p1, p2 = pts[i], pts[i + 1]
+                    p3 = pts[i + 2] if i + 2 < len(pts) else pts[i + 1]
+                    path.cubicTo(p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2)
+            else:
+                for q in pts[1:]:
+                    path.lineTo(q)
+                if self.kind == "polygon" and len(pts) > 2 and not self.building:
+                    path.closeSubpath()
+        self._path = path
+
+    def set_points(self, pts):
+        self.prepareGeometryChange()
+        self.pts = [QPointF(p) for p in pts]
+        self._rebuild()
+        self.update()
+
+    def _filled(self):
+        return self.kind == "polygon" and self.props.get("fill_on") and not self.building
+
+    def boundingRect(self):
+        m = self.props.get("width", 4) + 14 + HANDLE_PX
+        return self._path.boundingRect().adjusted(-m, -m, m, m)
+
+    def shape(self):
+        st = QPainterPathStroker()
+        st.setWidth(max(self.props.get("width", 4) + 6, 12))
+        path = st.createStroke(self._path)
+        if self._filled():
+            path = path.united(self._path)
+        if self.isSelected() and not self.building:
+            for pt in self.pts:
+                path.addRect(self.handle_rect(pt))
+        return path
+
+    def handle_at(self, pos):
+        if not self.isSelected() or self.building:
+            return None
+        for i, pt in enumerate(self.pts):
+            if self.handle_rect(pt).contains(pos):
+                return i
+        return None
+
+    def paint(self, p: QPainter, option, widget=None):
+        p.setRenderHint(QPainter.Antialiasing, True)
+        c = qcolor(self.props.get("color", "#e53935"))
+        w = self.props.get("width", 4)
+        p.setPen(QPen(c, w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QBrush(qcolor(self.props.get("fill", "#ffeb3b"), 255)) if self._filled() else Qt.NoBrush)
+        p.drawPath(self._path)
+        if self.building and self.kind == "polygon" and len(self.pts) > 2:
+            p.setPen(QPen(c, max(1.0, w / 2), Qt.DashLine))
+            p.drawLine(self.pts[-1], self.pts[0])
+        if self.isSelected() and not self.building:
+            z = zoom_of(self)
+            p.setPen(QPen(QColor("#1565c0"), 1 / z, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self._path.boundingRect())
+            for pt in self.pts:
+                self.draw_handle(p, pt)
+
+    def hoverMoveEvent(self, e):
+        self.setCursor(Qt.PointingHandCursor if self.handle_at(e.pos()) is not None else Qt.SizeAllCursor)
+        super().hoverMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            h = self.handle_at(e.pos())
+            if h is not None:
+                self._drag = h
+                e.accept()
+                return
+        self._moved_from = QPointF(self.pos())
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None:
+            self.prepareGeometryChange()
+            self.pts[self._drag] = QPointF(e.pos())
+            self._rebuild()
+            self.update()
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._drag is not None:
+            self._drag = None
+            self.commit()
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+        if self._moved_from is not None and self.pos() != self._moved_from:
+            self.commit()
+        self._moved_from = None
+
+    def to_dict(self):
+        d = self.base_dict()
+        d["pts"] = [[q.x(), q.y()] for q in self.pts]
+        return d
+
+    @staticmethod
+    def from_dict(d):
+        it = PolyItem(d["kind"], d["props"], [QPointF(*q) for q in d["pts"]])
+        it._restore_base(d)
+        return it
+
+
+# =============================================================================== spotlight
+class SpotlightItem(RectItem):
+    """Darkens everything except the rectangle (or oval) - draws attention to one area."""
+
+    def __init__(self, props: dict, rect: QRectF | None = None):
+        super().__init__("spotlight", props, rect)
+
+    def _full(self) -> QRectF:
+        sc = self.scene()
+        return self.mapRectFromScene(sc.sceneRect()) if sc is not None else self.rect
+
+    def boundingRect(self) -> QRectF:
+        return self._full().united(self.rect).adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
+
+    def shape(self) -> QPainterPath:
+        path = QPainterPath()
+        path.addRect(self.rect)
+        if self.isSelected():
+            for pt in self.handles().values():
+                path.addRect(self.handle_rect(pt))
+        return path
+
+    def hole(self) -> QPainterPath:
+        hole = QPainterPath()
+        if self.props.get("oval"):
+            hole.addEllipse(self.rect)
+        else:
+            r = min(14.0, self.rect.width() / 4, self.rect.height() / 4)
+            hole.addRoundedRect(self.rect, r, r)
+        return hole
+
+    def paint(self, p: QPainter, option, widget=None):
+        p.setRenderHint(QPainter.Antialiasing, True)
+        outer = QPainterPath()
+        outer.addRect(self._full())
+        p.fillPath(outer.subtracted(self.hole()), QColor(0, 0, 0, 200))
+        if self.isSelected():
+            z = zoom_of(self)
+            p.setPen(QPen(QColor("#1565c0"), 1.0 / z, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self.rect)
+            for pt in self.handles().values():
+                self.draw_handle(p, pt)
+
+    @staticmethod
+    def from_dict(d):
+        it = SpotlightItem(d["props"], QRectF(*d["rect"]))
+        it._restore_base(d)
+        return it
+
+
 def item_from_dict(d: dict):
     k = d["kind"]
+    if k == "spotlight":
+        return SpotlightItem.from_dict(d)
+    if k in ("curve", "polygon"):
+        return PolyItem.from_dict(d)
+    if k == "bubble":
+        return BubbleItem.from_dict(d)
     if k in RECT_KINDS:
         return RectItem.from_dict(d)
     if k in ("line", "arrow"):

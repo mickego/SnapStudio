@@ -18,19 +18,26 @@ from .config import HOTKEY_LABELS
 from .dialogs import (AdjustDialog, CanvasDialog, ColorButton, ExportDialog, OcrDialog, ResizeDialog,
                       SettingsDialog, SimpleDialog)
 from .editor import EditorTab
+from . import videoengine as ve
 from .icons import icon
 from .items import AnnBase, TextItem
 from .theme import apply_theme
 from .features import FeaturesMixin
+from .ai_ui import AiMixin
+from .objclip import ObjClipMixin
+from .guide import GuideMixin
+from . import i18n
 
 TOOLS = [("select", "Select / move (V)"), ("pen", "Pen (P)"), ("marker", "Marker (M)"), ("line", "Line (L)"),
-         ("arrow", "Arrow (A)"), ("rect", "Rectangle (R)"), ("ellipse", "Ellipse (E)"), ("text", "Text (T)"),
+         ("arrow", "Arrow (A)"), ("rect", "Rectangle (R)"), ("ellipse", "Ellipse (E)"), ("text", "Text (T)"), ("bubble", "Speech bubble (U)"),
          ("step", "Numbered step (N)"), ("highlight", "Highlight (H)"), ("blur", "Blur / pixelate (B)"),
          ("redact", "Redact - black box (X)"), ("crop", "Crop (C)"), ("picker", "Color picker (I)"),
-         ("ocr", "Read text from area (O)")]
+         ("ocr", "Read text from area (O)"),
+         ("curve", "Curve - click points, double-click to finish (J)"), ("polygon", "Polygon - click points, double-click to finish (G)"),
+         ("spotlight", "Spotlight - darken everything else (S)"), ("spotlight_oval", "Oval spotlight (Z)"), ("eraser", "Smart eraser - removes objects, cuts pen strokes (Q)")]
 
 
-class MainWindow(FeaturesMixin, QMainWindow):
+class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
     def __init__(self, cfg, start_hidden=False):
         super().__init__()
         self.cfg = cfg
@@ -59,8 +66,12 @@ class MainWindow(FeaturesMixin, QMainWindow):
         self.stack.addWidget(self.tabs)
         self.setCentralWidget(self.stack)
 
+        self.init_ai()
+        self.init_objclip()
+        self.init_guide()
         self._build_actions()
         self._build_menus()
+        self.add_ai_menu()
         self._build_toolbars()
         self._build_statusbar()
         self._build_tray()
@@ -73,35 +84,60 @@ class MainWindow(FeaturesMixin, QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.addStretch(1)
-        t = QLabel(f"<h1>{APP_NAME}</h1><p>Capture, annotate, read text, save anywhere.</p>")
-        t.setAlignment(Qt.AlignCenter)
-        lay.addWidget(t)
+        t = QLabel(APP_NAME); t.setObjectName("welcomeTitle"); t.setAlignment(Qt.AlignCenter)
+        sub = QLabel("Capture, annotate, read text, save anywhere."); sub.setObjectName("welcomeSub")
+        sub.setAlignment(Qt.AlignCenter)
+        lay.addWidget(t); lay.addWidget(sub); lay.addSpacing(22)
         grid = QGridLayout()
+        grid.setSpacing(12)
         self._welcome_btns = []
         items = [("region", "Region", "region"), ("window", "Window", "window"), ("fullscreen", "Full screen", "fullscreen"),
                  ("freehand", "Freehand", "freehand"), ("scroll", "Scrolling", "scroll"), ("ocr", "Region to text", "ocr"),
-                 ("open", "Open image...", "open")]
+                 ("open", "Open image...", "open"), ("video", "Edit a video...", "video")]
         for i, (ic, label, key) in enumerate(items):
             b = QPushButton(icon(ic), "  " + label)
-            b.setIconSize(QSize(28, 28)); b.setMinimumHeight(52); b.setMinimumWidth(190)
+            b.setObjectName("card"); b.setProperty("ik", ic); b.setCursor(Qt.PointingHandCursor)
+            b.setIconSize(QSize(28, 28)); b.setMinimumHeight(64); b.setMinimumWidth(200)
             b.clicked.connect(lambda _=False, k=key: self._welcome_click(k))
             grid.addWidget(b, i // 3, i % 3)
-        holder = QWidget(); holder.setLayout(grid); holder.setMaximumWidth(700)
+        holder = QWidget(); holder.setLayout(grid); holder.setMaximumWidth(720)
         lay.addWidget(holder, 0, Qt.AlignCenter)
-        self.hint = QLabel()
-        self.hint.setAlignment(Qt.AlignCenter)
-        lay.addWidget(self.hint)
+        lay.addSpacing(18)
+        self.hint = QLabel(); self.hint.setObjectName("welcomeHint")
+        self.hint.setAlignment(Qt.AlignCenter); self.hint.setWordWrap(True); self.hint.setMaximumWidth(900)
+        lay.addWidget(self.hint, 0, Qt.AlignCenter)
         lay.addStretch(2)
         return w
 
     def _refresh_hint(self):
+        from .theme import current
+        c = current()
         hk = self.cfg.get("hotkeys")
-        parts = [f"<b>{hk[k]}</b> {HOTKEY_LABELS[k].lower()}" for k in ("region", "quick_region", "repeat", "fullscreen", "window", "ocr", "record") if hk.get(k)]
-        self.hint.setText("<p style='color:gray'>" + "&nbsp;&nbsp;|&nbsp;&nbsp;".join(parts) + "<br>You can also drop or paste (Ctrl+V) images here.</p>")
+        chip = lambda k: (f"<span style='background:{c['surface3']}; color:{c['text']};'>&nbsp;{k}&nbsp;</span>")
+        parts = [f"{chip(hk[k])}&nbsp;{HOTKEY_LABELS[k].lower()}" for k in
+                 ("region", "quick_region", "repeat", "fullscreen", "window", "ocr", "record") if hk.get(k)]
+        self.hint.setText("&nbsp;&nbsp;&nbsp;&nbsp;".join(parts) +
+                          "<br><br>You can also drop or paste (Ctrl+V) images here.")
+        self.hint.setTextFormat(Qt.RichText)
+
+    def retheme(self):
+        """Re-colour icons after a theme change."""
+        from PySide6.QtGui import QAction
+        for a in self.findChildren(QAction):
+            k = a.property("ik")
+            if k:
+                a.setIcon(icon(k))
+        for b in self.findChildren(QPushButton):
+            k = b.property("ik")
+            if k:
+                b.setIcon(icon(k))
+        self._refresh_hint()
 
     def _welcome_click(self, key):
         if key == "open":
             self.open_dialog()
+        elif key == "video":
+            self.open_video_dialog()
         elif key == "ocr":
             self.start_capture("region", "ocr")
         else:
@@ -111,7 +147,7 @@ class MainWindow(FeaturesMixin, QMainWindow):
     def _act(self, text, fn, shortcut=None, ic=None, tip=None, checkable=False):
         a = QAction(text, self)
         if ic:
-            a.setIcon(icon(ic))
+            a.setIcon(icon(ic)); a.setProperty("ik", ic)
         if shortcut:
             a.setShortcut(QKeySequence(shortcut))
         if tip:
@@ -133,6 +169,7 @@ class MainWindow(FeaturesMixin, QMainWindow):
         self.a_ocr_cap = A("Region to text", lambda: self.start_capture("region", "ocr"), ic="ocr",
                            tip="Select an area on screen and copy its text")
         self.a_open = A("Open...", self.open_dialog, "Ctrl+O", "open")
+        self.a_open_video = A("Open video to edit...", self.open_video_dialog, "Ctrl+Shift+O", "video")
         self.a_paste = A("Paste as new image", self.paste_new, "Ctrl+V")
         self.a_save = A("Save", lambda: self.save_tab(), "Ctrl+S", "save")
         self.a_saveas = A("Save as...", lambda: self.save_tab(True), "Ctrl+Shift+S")
@@ -146,6 +183,9 @@ class MainWindow(FeaturesMixin, QMainWindow):
         self.a_redo = A("Redo", lambda: self.cur() and self.cur().redo(), "Ctrl+Y", "redo")
         self.a_del = A("Delete selected", lambda: self.cur() and self.cur().scene.delete_selected(), None, "trash")
         self.a_dup = A("Duplicate selected", lambda: self.cur() and self.cur().duplicate_selected(), "Ctrl+D")
+        self._objclip_actions()
+        self.a_guide = A("Step-by-step guide...", self.start_guide, "Ctrl+Shift+T", None,
+                         "Click through a program - every click becomes a numbered step you can write up and export")
         self.a_selall = A("Select all", lambda: self.cur() and self.cur().select_all(), "Ctrl+A")
         self.a_front = A("Bring to front", lambda: self.cur() and self.cur().scene.reorder(True), "Ctrl+]")
         self.a_back = A("Send to back", lambda: self.cur() and self.cur().scene.reorder(False), "Ctrl+[")
@@ -156,12 +196,15 @@ class MainWindow(FeaturesMixin, QMainWindow):
         self.a_fit = A("Fit to window", lambda: self.cur() and self.cur().view.fit(True), "Ctrl+0")
         self.a_100 = A("Actual size (100%)", lambda: self.cur() and self.cur().view.set_zoom(1.0), "Ctrl+1")
         self.a_about = A("About", self.about)
+        self.a_help = A("Help", lambda: self.show_help("start"), "F1")
+        self.a_help_gemini = A("Help: Gemini AI and API key", lambda: self.show_help("gemini"))
         self.a_data = A("Open settings folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.cfg.path.parent))))
         # tools
         self.tool_group = QActionGroup(self)
         self.tool_actions = {}
         for name, tip in TOOLS:
             a = QAction(icon(name), tip, self)
+            a.setProperty("ik", name)
             a.setToolTip(tip)
             a.setCheckable(name not in ("crop",))
             if a.isCheckable():
@@ -180,7 +223,7 @@ class MainWindow(FeaturesMixin, QMainWindow):
     def _build_menus(self):
         mb = self.menuBar()
         m = mb.addMenu("&File")
-        m.addActions([self.a_open, self.a_paste])
+        m.addActions([self.a_open, self.a_open_video, self.a_paste])
         self.recent_menu = m.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         m.addSeparator()
@@ -190,11 +233,12 @@ class MainWindow(FeaturesMixin, QMainWindow):
         m = mb.addMenu("&Edit")
         m.addActions([self.a_undo, self.a_redo])
         m.addSeparator()
-        m.addActions([self.a_dup, self.a_del, self.a_selall, self.a_front, self.a_back])
+        m.addActions([self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back])
         m = mb.addMenu("&Capture")
         m.addActions([self.a_region, self.a_window, self.a_active, self.a_full, self.a_free, self.a_scroll, self.a_repeat])
         m.addSeparator()
         m.addAction(self.a_ocr_cap)
+        m.addAction(self.a_guide)
         m = mb.addMenu("&Image")
         I = self._act
         m.addAction(self.tool_actions["crop"])
@@ -222,6 +266,9 @@ class MainWindow(FeaturesMixin, QMainWindow):
         m = mb.addMenu("&Tools")
         m.addActions([self.a_settings, self.a_data])
         m = mb.addMenu("&Help")
+        m.addAction(self.a_help)
+        m.addAction(self.a_help_gemini)
+        m.addSeparator()
         m.addAction(self.a_about)
         self.add_feature_menus()
 
@@ -232,17 +279,25 @@ class MainWindow(FeaturesMixin, QMainWindow):
         tb.addWidget(self.delay_box)
         tb.addSeparator()
         tb.addActions([self.a_open, self.a_save, self.a_copy, self.a_undo, self.a_redo, self.a_settings])
+        self.add_ai_toolbutton(tb)
         self.addToolBar(Qt.TopToolBarArea, tb)
         for a in (self.a_open, self.a_save, self.a_copy, self.a_undo, self.a_redo, self.a_settings):
             tb.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonIconOnly)
         # tool palette
-        lt = QToolBar("Tools")
-        lt.setIconSize(QSize(26, 26)); lt.setMovable(False); lt.setOrientation(Qt.Vertical)
-        for name, _ in TOOLS:
-            lt.addAction(self.tool_actions[name])
-            if name in ("select", "marker", "ellipse", "step", "redact", "picker"):
-                lt.addSeparator()
-        self.addToolBar(Qt.LeftToolBarArea, lt)
+        cols = (("select", "pen", "marker", "line", "arrow", "rect", "ellipse", "text", "bubble", "step"),
+                ("highlight", "blur", "redact", "crop", "picker", "ocr", "curve", "polygon", "spotlight",
+                 "spotlight_oval", "eraser"))
+        seps = ("select", "marker", "ellipse", "bubble", "redact", "picker", "ocr", "polygon", "spotlight_oval")
+        for ci, names in enumerate(cols):
+            lt = QToolBar("Tools" if ci == 0 else "Tools 2")
+            lt.setIconSize(QSize(26, 26)); lt.setMovable(False); lt.setOrientation(Qt.Vertical)
+            for name in names:
+                lt.addAction(self.tool_actions[name])
+                if name in seps and name != names[-1]:
+                    lt.addSeparator()
+            if ci:
+                self.addToolBarBreak(Qt.LeftToolBarArea)
+            self.addToolBar(Qt.LeftToolBarArea, lt)
         self._build_propbar()
 
     def _build_propbar(self):
@@ -384,11 +439,11 @@ class MainWindow(FeaturesMixin, QMainWindow):
         return path
 
     # ------------------------------------------------------------------ tabs
-    def new_tab(self, img: QImage, title=None, path=None, modified=False):
+    def new_tab(self, img: QImage, title=None, path=None, modified=False, tab=None):
         title = title or (os.path.basename(path) if path else f"Capture {self.counter}")
         if not path:
             self.counter += 1
-        t = EditorTab(img, title, path, self.tool_props)
+        t = tab if tab is not None else EditorTab(img, title, path, self.tool_props)
         t.scene.sticky = self.cfg.get("sticky_tools")
         t.status.connect(lambda m: self.statusBar().showMessage(m, 5000))
         t.state_changed.connect(lambda tab=t: self._tab_state(tab))
@@ -398,7 +453,7 @@ class MainWindow(FeaturesMixin, QMainWindow):
         t.ocr_area.connect(self._ocr_area)
         t.scene.pos_changed.connect(lambda p, tab=t: self._pos(tab, p))
         t.view.zoom_changed.connect(lambda z, tab=t: tab is self.cur() and self.st_zoom.setText(f"{z * 100:.0f}%"))
-        if not path or modified:
+        if tab is None and (not path or modified):
             t.saved_idx = -1
         i = self.tabs.addTab(t, t.display_title())
         self.tabs.setCurrentIndex(i)
@@ -432,7 +487,7 @@ class MainWindow(FeaturesMixin, QMainWindow):
         t = self.cur()
         has = t is not None
         for a in (self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img,
-                  self.a_dup, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
+                  self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
             a.setEnabled(has)
         for a in self.tool_actions.values():
             a.setEnabled(has)
@@ -539,7 +594,43 @@ class MainWindow(FeaturesMixin, QMainWindow):
         for f in files:
             self.open_path(f)
 
+    def open_video_dialog(self):
+        start = self.cfg.get("last_dir") or self.cfg.get("save_dir")
+        f, _ = QFileDialog.getOpenFileName(self, "Open video", start, ve.VIDEO_FILTER + ";;All files (*)")
+        if f:
+            self.open_video(f)
+
+    def open_video(self, path: str):
+        for i in range(self.tabs.count()):
+            tb = self.tabs.widget(i)
+            if getattr(tb, "is_video", False) and os.path.normcase(tb.path) == os.path.normcase(path):
+                self.tabs.setCurrentIndex(i)
+                self.show_front()
+                return tb
+        from .videoedit import VideoTab
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            vt = VideoTab(path, self.tool_props)
+        except Exception as e:  # noqa
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Open video", f"Could not open the video:\n{path}\n\n{e}")
+            return None
+        QApplication.restoreOverrideCursor()
+        vt.scene.sticky = self.cfg.get("sticky_tools")
+        vt.exported.connect(lambda out: self._video_exported(out))
+        self.cfg.set("last_dir", os.path.dirname(path))
+        self.cfg.add_recent(path)
+        self.new_tab(None, os.path.basename(path), path, tab=vt)
+        self.show_front()
+        return vt
+
+    def _video_exported(self, out):
+        self._notify("Video exported", os.path.basename(out))
+
     def open_path(self, path: str):
+        if ve.is_video(path) and not path.lower().endswith(".gif"):
+            self.open_video(path)
+            return
         try:
             im = Image.open(path)
             im.load()
@@ -587,6 +678,8 @@ class MainWindow(FeaturesMixin, QMainWindow):
         t = self.cur()
         if not t:
             return False
+        if getattr(t, "is_video", False):
+            return t.export_dialog()
         path = t.path
         if save_as or not path:
             start = path or self.make_filename(self.cfg.get("format"))
@@ -657,6 +750,9 @@ class MainWindow(FeaturesMixin, QMainWindow):
     # ------------------------------------------------------------------ image operations
     def op(self, fn, label, flatten=False):
         t = self.cur()
+        if t and getattr(t, "is_video", False):
+            self.statusBar().showMessage("Image operations are not available for video tabs.", 5000)
+            return
         if t:
             t.apply_op(fn, label, flatten)
             t.view.fit()
@@ -738,11 +834,23 @@ class MainWindow(FeaturesMixin, QMainWindow):
     def _hotkey(self, name):
         self.dispatch_hotkey(name)
 
-    def open_settings(self):
+    def show_help(self, topic: str = "start"):
+        from .help_ui import show_help
+        show_help(self, topic)
+
+    def open_settings(self, tab: str | None = None):
         d = SettingsDialog(self.cfg, self)
+        if tab:
+            d.show_tab(tab)
         if d.exec():
             d.apply()
-            apply_theme(QApplication.instance(), self.cfg.get("theme"))
+            self.cfg.save()
+            lang = self.cfg.get("language") or i18n.language()
+            if lang != i18n.language():
+                i18n.set_language(lang)
+                i18n.retranslate_all()
+            apply_theme(QApplication.instance(), self.cfg.get("theme"), self.cfg.get("accent"))
+            self.retheme()
             self.restart_hotkeys()
             self.delay_box.setCurrentIndex(max(0, self.delay_box.findData(self.cfg.get("delay"))))
             for i in range(self.tabs.count()):

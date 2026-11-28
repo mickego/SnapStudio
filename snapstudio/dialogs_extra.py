@@ -82,6 +82,20 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     f.addRow("Frames per second:", b.spin("record.fps", 1, 30))
     f.addRow("Max length:", b.spin("record.max_seconds", 3, 3600, " s"))
     f.addRow("GIF max width:", b.spin("record.gif_width", 200, 3000, " px"))
+    from . import recaudio
+    dev = recaudio.list_devices()
+    f.addRow(QLabel("<b>Sound (MP4 only)</b>"))
+    f.addRow(b.check("record.audio_sys", "Record system sound (what you hear)"))
+    f.addRow("  Speaker / output:", b.combo("record.sys_device", [("", "Default")] + [(n, n) for n in dev["speakers"]]))
+    f.addRow(b.check("record.audio_mic", "Record microphone"))
+    f.addRow("  Microphone:", b.combo("record.mic_device", [("", "Default")] + [(n, n) for n in dev["mics"]]))
+    if not recaudio.available():
+        f.addRow(QLabel("Sound needs the optional package 'soundcard':  pip install soundcard"))
+    f.addRow(QLabel("<b>Show in the recording</b>"))
+    f.addRow(b.check("record.cursor", "Mouse pointer"))
+    f.addRow(b.check("record.clicks", "Mouse clicks (yellow = left, blue = right)"))
+    f.addRow(b.check("record.keys", "Keyboard shortcuts and special keys (Ctrl+C, Enter, F5 ...)"))
+    f.addRow(b.check("record.keys_all", "Everything I type (careful - passwords would be visible!)"))
     tabs.addTab(w, "Recording")
 
     # ---- effects
@@ -141,10 +155,6 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     f.addRow("File field name:", b.line("share.upload_field"))
     f.addRow("Extra headers (JSON):", b.line("share.upload_headers", '{"Authorization": "Bearer ..."}'))
     f.addRow("Link in response (JSON path):", b.line("share.response_key", "e.g. data.url  (empty = whole response)"))
-    f.addRow(QLabel("<b>Home Assistant notification</b>"))
-    f.addRow("HA URL:", b.line("share.ha_url", "https://xxxx.ui.nabu.casa"))
-    f.addRow("Long-lived token:", b.line("share.ha_token", "", True))
-    f.addRow("Notify service:", b.line("share.ha_service", "mobile_app_your_phone"))
     tabs.addTab(w, "Share")
     return b
 

@@ -64,10 +64,51 @@ OCR window: copy, join lines, **Copy as table (paste into Excel)**, **Save CSV**
 MyMemory (free, online, limited per day) or your own LibreTranslate server. Text is sent to that service.
 
 ## Share
-File > Share: copy the file to the clipboard (paste into mail/chat), upload to your own HTTP endpoint and copy the link,
-Home Assistant notification (URL + long-lived token + notify service), e-mail. Configure under Settings > Share.
+File > Share: copy the file to the clipboard (paste into mail/chat), upload to your own HTTP endpoint and copy the link, e-mail. Configure under Settings > Share.
 
 ## Save formats
 PNG, JPEG (quality slider + size estimate), WebP, BMP, GIF, TIFF, PDF, ICO.
 
 Settings and history are stored in `%APPDATA%\SnapStudio`.
+
+## Theme
+
+Modern rounded interface with dark, light or automatic (follows Windows) mode and a selectable accent colour (Blue, Violet, Teal, Green, Orange, Pink, Red). Change under Settings > General. The Windows title bar follows the theme.
+
+## Video editing
+
+Open an MP4 (or MOV, MKV, AVI, WebM, GIF) with **File > Open video to edit...** (Ctrl+Shift+O), the "Edit a video..." button on the start page, or by clicking a finished screen recording / opening it from the Captures sidebar.
+
+* Draw on the video with the normal tools: text, rectangles, ellipses, arrows, lines, pen, **speech bubbles (U)**, highlight, numbered steps, blur/pixelate and black boxes.
+* Every item gets its own bar on the **timeline**. Drag the bar to move it, drag its edges to change *from* and *to*, right-click for more. New items start at the playhead and last 3 seconds.
+* Select an item to set **From / To, Fade in, Fade out and Opacity** exactly in the panel under the timeline (or use "From = now" / "To = now"). The item fades in and out inside its interval; opacity is the level when fully visible.
+* Blur / pixelate boxes follow the live video, so you can hide something for just a few seconds.
+* Playback with the play button (K), step frames with `,` and `.`, click or drag on the ruler to scrub.
+* **Trim**: set start and end markers (`[` and `]`) - only that part is exported.
+* **Export video...** (also Ctrl+S) writes a new MP4 (H.264), WebM or animated GIF; audio from the original is kept. The original file is never changed. "Save frame..." saves the current frame with the annotations as an image.
+* Undo / redo (Ctrl+Z / Ctrl+Y) covers every annotation and timing change.
+
+* **Speed per part of the film**: press **Speed...** next to the timeline and add ranges, e.g. 15-20 s at 0.333x (slow motion) and 35-50 s at 2x (fast forward); everything else plays at normal speed. The ranges are shown as coloured bands on the timeline (blue = slower, orange = faster) and the dialog shows the resulting film length. Annotations keep following the picture and the audio is retimed per range with the same pitch.
+* **Speed / length of the whole film**: in the export dialog set a speed (e.g. 0.33x) or type the new length (e.g. 20 s -> 60 s). Slow motion duplicates frames, or tick *Smooth slow motion* to interpolate them. The audio is stretched with the same factor and keeps its pitch. Annotation times always refer to the original film.
+
+Notes: the preview plays without sound (the exported file has the audio); the annotations are not saved as a project, so export before you close the tab.
+
+
+
+## Gemini AI, language and help
+* **AI (Gemini)** menu / toolbar button: *Ask Gemini* (Ctrl+Shift+G, about the image, a video frame, 12 sample frames or the whole video),
+  *Create image* (Ctrl+Alt+G), *Edit image*, and *Annotate / edit with Gemini (plan)* for images and videos. The plan is a checklist of
+  ordinary objects (text, boxes, arrows, bubbles, steps; for video also timing, speed segments, trim) that you can untick, apply, undo and adjust.
+* **Settings > Gemini AI**: paste your API key (saved between sessions, encrypted with Windows DPAPI), pick text and image model
+  (Refresh models lists what your key can use), Test the key. Get a key at https://aistudio.google.com/apikey - the tab has a step-by-step guide and a button.
+* **Settings > General > Language**: English / Svenska, applied immediately. Add a language by copying `snapstudio/lang/sv.json` to `xx.json` and translating the values.
+* **Help**: F1 (Help menu), searchable, in the selected language.
+Note: only a mock server has been used for testing the Gemini calls; model names may need changing via Refresh models.
+
+## More tools and automation
+* **Drawing:** Curve (J), Polygon (G), Spotlight (S) and oval spotlight (Z), Smart eraser (Q: removes objects, cuts pen strokes only where touched).
+* **Copy objects between tabs:** Ctrl+Shift+C / Ctrl+Shift+V (images and videos).
+* **Recording:** system sound and/or microphone (optional package `soundcard`), mouse pointer, click rings, shortcut labels. Settings > Recording.
+* **Video:** *Follow object* (tracking, numpy only) and *Hide text...* (OCR scan that blurs personnummer, e-mail etc. in the whole film).
+* **Step-by-step guides:** Capture > Step-by-step guide... (Ctrl+Shift+T). Every click becomes a numbered step; Gemini can write the texts; export HTML / PDF / Markdown.
+Tested headless on Linux only: real audio devices, global click/key polling, Windows OCR and the exe build still need a test on Windows.

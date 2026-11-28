@@ -11,8 +11,11 @@ class Toast(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setStyleSheet("Toast{background:#242424;border:1px solid #1e88e5;border-radius:8px;}"
-                           "QLabel{color:#eee;}")
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        from .theme import current
+        c = current()
+        self.setStyleSheet(f"Toast{{background:{c['surface']};border:1px solid {c['accent']};border-radius:14px;}}"
+                           f"QLabel{{color:{c['text']};background:transparent;}}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 10, 12, 10)
         if img is not None and not img.isNull():
@@ -21,7 +24,7 @@ class Toast(QWidget):
             lay.addWidget(th)
         col = QVBoxLayout()
         a = QLabel(f"<b>{title}</b>")
-        b = QLabel(text + "<br><span style='color:#888'>Click to open</span>")
+        b = QLabel(text + "<br><span style='color:#8d94a8'>Click to open</span>")
         b.setWordWrap(True)
         col.addWidget(a); col.addWidget(b)
         lay.addLayout(col)
@@ -42,10 +45,13 @@ class RecordBar(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
         from PySide6.QtWidgets import QPushButton
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setStyleSheet("RecordBar{background:#b71c1c;border-radius:8px;} QLabel{color:white;font-weight:bold;}"
-                           "QPushButton{background:#fff;color:#b71c1c;border-radius:4px;padding:3px 10px;font-weight:bold;}")
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setStyleSheet("RecordBar{background:#d32f3f;border-radius:18px;} "
+                           "QLabel{color:white;font-weight:bold;background:transparent;}"
+                           "QPushButton{background:#fff;color:#d32f3f;border:0;border-radius:12px;padding:4px 14px;font-weight:bold;min-height:16px;}"
+                           "QPushButton:hover{background:#ffe3e6;}")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 6, 8, 6)
+        lay.setContentsMargins(16, 6, 8, 6)
         self.lbl = QLabel("● REC 00:00")
         btn = QPushButton("■ Stop")
         btn.clicked.connect(self.stop_clicked)

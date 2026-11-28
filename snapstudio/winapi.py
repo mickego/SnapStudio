@@ -270,3 +270,10 @@ class HotkeyThread(QThread):
         if IS_WIN and self._tid:
             user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
         self.wait(2000)
+
+
+def key_down(vk: int) -> bool:
+    """True while the virtual key (or mouse button: 1 left, 2 right, 4 middle) is held."""
+    if not IS_WIN:
+        return False
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)

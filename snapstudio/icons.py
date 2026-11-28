@@ -37,6 +37,45 @@ def _draw(kind: str, p: QPainter, c: str):
         p.drawEllipse(R(5, 7, 22, 18))
     elif kind == "text":
         p.drawLine(7, 8, 25, 8); p.drawLine(16, 8, 16, 26); p.drawLine(12, 26, 20, 26)
+    elif kind == "bubble":
+        path = QPainterPath(); path.addRoundedRect(R(5, 6, 22, 15), 5, 5)
+        tail = QPainterPath(QPointF(10, 21)); tail.lineTo(8, 27); tail.lineTo(16, 21); path.addPath(tail)
+        p.drawPath(path.simplified())
+    elif kind == "curve":
+        path = QPainterPath(QPointF(5, 22)); path.cubicTo(10, 4, 18, 4, 16, 16); path.cubicTo(15, 24, 24, 26, 27, 9)
+        p.drawPath(path)
+    elif kind == "polygon":
+        p.drawPolygon(QPolygonF([QPointF(6, 22), QPointF(10, 7), QPointF(24, 6), QPointF(27, 20), QPointF(16, 27)]))
+    elif kind in ("spotlight", "spotlight_oval"):
+        col = QColor(c); col.setAlpha(110)
+        p.setBrush(col); p.setPen(Qt.NoPen); p.drawRoundedRect(R(3, 4, 26, 24), 3, 3)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        (p.drawEllipse if kind == "spotlight_oval" else p.drawRect)(R(10, 10, 12, 12))
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        p.setBrush(Qt.NoBrush); p.setPen(_pen(c, 1.8))
+        (p.drawEllipse if kind == "spotlight_oval" else p.drawRect)(R(10, 10, 12, 12))
+    elif kind == "eraser":
+        p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(5, 20), QPointF(17, 6), QPointF(27, 14), QPointF(17, 26), QPointF(11, 26)]))
+        p.setBrush(Qt.NoBrush); p.drawLine(12, 13, 22, 21)
+    elif kind == "spark":
+        p.setBrush(QColor(c)); p.setPen(Qt.NoPen)
+        for cx, cy, r in ((14, 17, 10), (24, 8, 5)):
+            pts = []
+            for i in range(8):
+                a = i * math.pi / 4 - math.pi / 2
+                rr = r if i % 2 == 0 else r * 0.28
+                pts.append(QPointF(cx + math.cos(a) * rr, cy + math.sin(a) * rr))
+            p.drawPolygon(QPolygonF(pts))
+    elif kind == "play":
+        p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(10, 6), QPointF(10, 26), QPointF(26, 16)]))
+    elif kind == "pause":
+        p.setBrush(QColor(c)); p.drawRect(R(8, 7, 5, 18)); p.drawRect(R(19, 7, 5, 18))
+    elif kind == "stepback":
+        p.drawLine(9, 7, 9, 25); p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(25, 7), QPointF(25, 25), QPointF(12, 16)]))
+    elif kind == "stepfwd":
+        p.drawLine(23, 7, 23, 25); p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(7, 7), QPointF(7, 25), QPointF(20, 16)]))
+    elif kind == "video":
+        p.drawRect(R(4, 8, 17, 16)); p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(23, 14), QPointF(28, 10), QPointF(28, 22), QPointF(23, 18)]))
     elif kind == "step":
         p.drawEllipse(R(5, 5, 22, 22)); f = QFont("Segoe UI"); f.setBold(True); f.setPixelSize(14); p.setFont(f)
         p.drawText(R(5, 5, 22, 22), Qt.AlignCenter, "1")

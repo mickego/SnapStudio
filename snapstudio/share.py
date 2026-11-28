@@ -1,4 +1,4 @@
-"""Sharing helpers: copy file to clipboard, HTTP upload, Home Assistant notification, e-mail."""
+"""Sharing helpers: copy file to clipboard, HTTP upload, e-mail."""
 import json
 import mimetypes
 import os
@@ -44,23 +44,6 @@ def upload_http(path: str, s: dict) -> str:
             cur = cur[int(part)] if isinstance(cur, list) else cur[part]
         return str(cur)
     return text
-
-
-def ha_notify(s: dict, title: str, message: str):
-    base = s.get("ha_url", "").strip().rstrip("/")
-    token = s.get("ha_token", "").strip()
-    service = (s.get("ha_service") or "notify").strip()
-    if not base or not token:
-        raise RuntimeError("Set the Home Assistant URL and token in Settings > Share first.")
-    if not service.startswith("notify"):
-        service = "notify." + service
-    domain, name = service.split(".", 1)
-    req = urllib.request.Request(f"{base}/api/services/{domain}/{name}",
-                                 data=json.dumps({"title": title, "message": message}).encode(),
-                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                                 method="POST")
-    with urllib.request.urlopen(req, timeout=20) as r:
-        r.read()
 
 
 def mail(subject: str, body: str):

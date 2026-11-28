@@ -1,0 +1,4 @@
+{
+"GEMINI_GUIDE_HTML": "<ol><li>Click the blue button below (opens Google AI Studio).</li><li>Sign in with your Google account.</li><li>Click <b>Create API key</b> and choose a project.</li><li>Copy the key (starts with <code>AIza</code>) and paste it in the field below.</li><li>Press <b>Test the key</b>, then OK. The key is saved encrypted between sessions.</li></ol>",
+"GEMINI_PRIVACY": "Only what you send to Gemini is uploaded to Google (the picture with your annotations, sample frames or a smaller copy of the video, and your text). The key is stored encrypted for your Windows user. Text models have a free tier; image creation may require billing at Google."
+}
