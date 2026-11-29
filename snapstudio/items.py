@@ -1,6 +1,7 @@
 """Annotation items (rectangles, arrows, text, blur ...) for the editor scene."""
 import math
 
+from . import brushes
 from PySide6.QtCore import Qt, QRectF, QPointF, QLineF
 from PySide6.QtGui import (QBrush, QColor, QFont, QPainter, QPainterPath, QPainterPathStroker,
                            QPen, QPolygonF, QImage)
@@ -409,19 +410,41 @@ def snap_angle(origin: QPointF, pt: QPointF) -> QPointF:
 # =============================================================================== freehand
 class PathItem(AnnBase):
     def __init__(self, kind: str, props: dict, pts=None):
-        self.kind = kind           # "pen" | "marker"
+        self.kind = kind           # "pen" | "marker"  (the look comes from props["brush"], see brushes.py)
         super().__init__(props)
         self.pts = [QPointF(p) for p in (pts or [])]
         self._path = QPainterPath()
+        self._stamper = None
+        self._rebuild()
+
+    def brush(self) -> str:
+        return brushes.brush_of(self.props, self.kind)
+
+    def set_props(self, **kw):
+        super().set_props(**kw)
         self._rebuild()
 
     def add_point(self, pt: QPointF):
         self.prepareGeometryChange()
         self.pts.append(QPointF(pt))
-        self._rebuild()
+        if self._stamper is not None:               # textured brush: only the new stamps, cheap for long strokes
+            self._stamper.add(pt)
+            if self._path.elementCount() == 0:
+                self._path.moveTo(pt)
+            self._path.lineTo(pt)
+        else:
+            self._rebuild()
         self.update()
 
-    def _rebuild(self):
+    def _rebuild(self, path_only=False):
+        if not path_only:
+            b = self.brush()
+            if brushes.BRUSHES[b]["mode"] == "stamp":
+                self._stamper = brushes.Stamper(b, self.props.get("width", 4))
+                for q in self.pts:
+                    self._stamper.add(q)
+            else:
+                self._stamper = None
         path = QPainterPath()
         pts = self.pts
         if pts:
@@ -436,27 +459,23 @@ class PathItem(AnnBase):
         self._path = path
 
     def boundingRect(self):
-        w = self.props.get("width", 4)
-        return self._path.boundingRect().adjusted(-w - 10, -w - 10, w + 10, w + 10)
+        m = brushes.margin(self.brush(), self.props.get("width", 4)) + 4
+        return self._path.boundingRect().adjusted(-m, -m, m, m)
 
     def shape(self):
         st = QPainterPathStroker()
-        st.setWidth(max(self.props.get("width", 4) + 6, 12))
+        b = brushes.info(self.brush(), self.kind)
+        st.setWidth(max(self.props.get("width", 4) * max(b.get("wmul", 1), b.get("size", 1)) + 6, 12))
         return st.createStroke(self._path)
 
     def paint(self, p: QPainter, option, widget=None):
         p.setRenderHint(QPainter.Antialiasing, True)
         c = qcolor(self.props.get("color", "#e53935"))
         w = self.props.get("width", 4)
-        if self.kind == "marker":
-            c.setAlpha(255)
-            p.setCompositionMode(QPainter.CompositionMode_Multiply)
-            pen = QPen(c, w * 3, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
+        if self._stamper is not None:
+            brushes.draw_stamps(p, self._stamper, self.brush(), c)
         else:
-            pen = QPen(c, w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(self._path)
+            brushes.paint_solid(p, self._path, self.brush(), c, w)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         if self.isSelected():
             z = zoom_of(self)

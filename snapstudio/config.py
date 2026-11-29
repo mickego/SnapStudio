@@ -102,7 +102,8 @@ DEFAULTS = {
     "last_dir": "",
     "tool": {"color": "#e53935", "fill": "#ffeb3b", "fill_on": False, "width": 4,
              "font_size": 28, "bold": True, "shadow": False, "opacity": 100,
-             "blur_mode": "pixelate", "blur_strength": 12},
+             "blur_mode": "pixelate", "blur_strength": 12,
+             "brush_pen": "pen", "brush_marker": "chisel"},
 }
 
 

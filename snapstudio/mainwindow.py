@@ -20,10 +20,12 @@ from .dialogs import (AdjustDialog, CanvasDialog, ColorButton, ExportDialog, Ocr
 from .editor import EditorTab
 from . import videoengine as ve
 from .icons import icon
-from .items import AnnBase, TextItem
+from .items import AnnBase, PathItem, TextItem
 from .theme import apply_theme
 from .features import FeaturesMixin
 from .ai_ui import AiMixin
+from . import brushes
+from .i18n import tr
 from .objclip import ObjClipMixin
 from .project import ProjectMixin, EXT as PROJ_EXT
 from .guide import GuideMixin
@@ -311,7 +313,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
         self.p_color = ColorButton(tp["color"]); self.p_color.setToolTip("Line / text color")
         self.p_fill = ColorButton(tp["fill"]); self.p_fill.setToolTip("Fill / highlight color")
         self.p_fill_on = QCheckBox("Fill"); self.p_fill_on.setChecked(tp["fill_on"])
-        self.p_width = QSpinBox(); self.p_width.setRange(1, 80); self.p_width.setValue(tp["width"]); self.p_width.setPrefix("Width ")
+        self.p_width = QSpinBox(); self.p_width.setRange(1, 200); self.p_width.setValue(tp["width"]); self.p_width.setPrefix("Width ")
         self.p_font = QSpinBox(); self.p_font.setRange(6, 300); self.p_font.setValue(tp["font_size"]); self.p_font.setPrefix("Text ")
         self.p_bold = QCheckBox("Bold"); self.p_bold.setChecked(tp["bold"])
         self.p_shadow = QCheckBox("Shadow"); self.p_shadow.setChecked(tp["shadow"])
@@ -319,9 +321,12 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
         self.p_opacity.setPrefix("Opacity ")
         self.p_blur_mode = QComboBox(); self.p_blur_mode.addItems(["pixelate", "blur"]); self.p_blur_mode.setCurrentText(tp["blur_mode"])
         self.p_strength = QSpinBox(); self.p_strength.setRange(2, 60); self.p_strength.setValue(tp["blur_strength"]); self.p_strength.setPrefix("Strength ")
+        self.p_brush = QComboBox(); self.p_brush.setMinimumWidth(230); self.p_brush.setIconSize(QSize(84, 20))
+        self.p_brush.setToolTip("Brush for the pen and marker tools: pencil, chalk, crayon, airbrush ...")
+        self._brush_kind = None
         self.p_ends = QComboBox(); self.p_ends.addItems(["none", "end", "both"]); self.p_ends.setToolTip("Arrow heads (selected line)")
         self.p_ends.setCurrentText("end")
-        for lbl, w in (("Color", self.p_color), ("", self.p_fill), ("", self.p_fill_on), ("", self.p_width), ("", self.p_font),
+        for lbl, w in (("Color", self.p_color), ("", self.p_brush), ("", self.p_fill), ("", self.p_fill_on), ("", self.p_width), ("", self.p_font),
                        ("", self.p_bold), ("", self.p_shadow), ("", self.p_opacity), ("", self.p_blur_mode),
                        ("", self.p_strength), ("", self.p_ends)):
             if lbl:
@@ -338,8 +343,44 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
         self.p_blur_mode.currentTextChanged.connect(lambda v: self._prop("blur_mode", v))
         self.p_strength.valueChanged.connect(lambda v: self._prop("blur_strength", v))
         self.p_ends.currentTextChanged.connect(lambda v: self.cur() and self.cur().apply_props(ends=v))
+        self.p_brush.activated.connect(self._brush_picked)
+        self._refresh_brushes("pen")
         self.add_styles_button(pb)
         self.propbar = pb
+
+    def _refresh_brushes(self, kind, current=None):
+        """Fill the brush list for pens or for markers and select the brush in use."""
+        if self._brush_kind != kind:
+            self._brush_kind = kind
+            self.p_brush.blockSignals(True)
+            self.p_brush.clear()
+            for k in (brushes.MARKER_BRUSHES if kind == "marker" else brushes.PEN_BRUSHES):
+                self.p_brush.addItem(brushes.preview_icon(k, kind, max(3, min(12, self.tool_props.get("width", 4))), (84, 20)),
+                                     tr(brushes.BRUSHES[k]["label"]), k)
+            self.p_brush.blockSignals(False)
+        key = current or self.tool_props.get("brush_" + kind) or ("chisel" if kind == "marker" else "pen")
+        i = self.p_brush.findData(key)
+        self.p_brush.blockSignals(True)
+        self.p_brush.setCurrentIndex(max(0, i))
+        self.p_brush.blockSignals(False)
+
+    def _brush_picked(self, _i):
+        key = self.p_brush.currentData()
+        t = self.cur()
+        it = t.selected_item() if t else None
+        if isinstance(it, PathItem):
+            t.apply_props(brush=key)
+        else:
+            kind = "marker" if self._brush_kind == "marker" else "pen"
+            self.tool_props["brush_" + kind] = key
+
+    def _sync_brush(self):
+        t = self.cur()
+        it = t.selected_item() if t else None
+        if isinstance(it, PathItem):
+            self._refresh_brushes(it.kind, it.brush())
+        elif t is not None and t.scene.tool in ("pen", "marker"):
+            self._refresh_brushes(t.scene.tool)
 
     def _prop(self, key, value):
         self.tool_props[key] = value
@@ -350,6 +391,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
     def _sync_props_from_selection(self):
         t = self.cur()
         it = t.selected_item() if t else None
+        self._sync_brush()
         if it is None:
             return
         pr = it.props
@@ -473,6 +515,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
             self._update_actions()
 
     def _tool_changed(self, tab, name):
+        if tab is self.cur():
+            self._sync_brush()
         if tab is self.cur() and name in self.tool_actions and self.tool_actions[name].isCheckable():
             self.tool_actions[name].setChecked(True)
 

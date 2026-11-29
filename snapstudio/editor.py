@@ -381,6 +381,7 @@ class EditorScene(QGraphicsScene):
         elif t in ("line", "arrow"):
             it = LineItem(t, props, p, p)
         elif t in ("pen", "marker"):
+            props["brush"] = props.get("brush_" + t) or ("chisel" if t == "marker" else "pen")
             it = PathItem(t, props, [p])
         elif t == "text":
             it = TextItem(props, "")

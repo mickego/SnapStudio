@@ -47,6 +47,10 @@ Pen, marker, line, arrow, rectangle, ellipse, text, numbered steps, highlight, b
 Image menu: crop, auto-crop, resize, canvas, rotate/flip, adjust colors, filters, border, shadow, round corners, **Auto-mask sensitive text**,
 **Translate text in image**, **Apply effects / watermark**.
 
+## Brushes
+
+Pen and marker have a **brush** list in the property bar: Pen, Felt-tip, Pencil, Chalk, Crayon, Charcoal, Airbrush, Watercolour, Calligraphy, Neon glow, Dashed, Dotted, and for the marker flat / round / textured highlighter. Size 1-200 px. Textured brushes look the same when redrawn or exported, and strokes can be re-brushed or resized after drawing.
+
 ## Auto-mask
 OCR finds personnummer (Luhn-checked), e-mail, IP, phone, card (Luhn), IBAN, URLs and your own words/regex, and puts editable blur / pixelate / black boxes over them.
 Can run automatically on every capture (Settings > Mask).

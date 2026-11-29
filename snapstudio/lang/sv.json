@@ -586,5 +586,21 @@
  "Open project": "Öppna projekt",
  "Project saved: {p}": "Projekt sparat: {p}",
  "The video file was not found:": "Videofilen hittades inte:",
- "Find the video": "Hitta videon"
+ "Find the video": "Hitta videon",
+ "Pen": "Penna",
+ "Felt-tip": "Tuschpenna",
+ "Pencil": "Blyertspenna",
+ "Chalk": "Krita",
+ "Crayon": "Vaxkrita",
+ "Charcoal": "Kol",
+ "Airbrush": "Airbrush",
+ "Watercolour": "Akvarell",
+ "Calligraphy": "Kalligrafi",
+ "Neon glow": "Neonsken",
+ "Dashed": "Streckad",
+ "Dotted": "Prickad",
+ "Highlighter (flat)": "Överstrykare (plan)",
+ "Highlighter (round)": "Överstrykare (rund)",
+ "Textured highlighter": "Texturerad överstrykare",
+ "Brush for the pen and marker tools: pencil, chalk, crayon, airbrush ...": "Pensel för penna och markör: blyerts, krita, vaxkrita, airbrush ..."
 }

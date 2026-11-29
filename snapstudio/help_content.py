@@ -51,6 +51,8 @@ Drag objects on the timeline to move them, drag edges to resize. Set trim in/out
 <h2>Projects</h2>
 <p><b>File &gt; Save project...</b> (Ctrl+Shift+P) saves an image or video with all objects, timing, trim, speed and zoom to a <b>.snapproj</b> file. Open it with <b>File &gt; Open project...</b> (Ctrl+Alt+O), by double-clicking the file in the Open dialog or by dragging it into the window. A video project links to the video file - keep them together.</p>"""),
 ("tools", "Drawing tools and copying objects", """<h2>Drawing tools</h2>
+<h2>Brushes (pen and marker)</h2>
+<p>With the Pen (P) or Marker (M) tool, pick a <b>brush</b> in the property bar. Pen brushes: Pen, Felt-tip, <b>Pencil</b>, <b>Chalk</b>, <b>Crayon</b>, <b>Charcoal</b>, <b>Airbrush</b>, <b>Watercolour</b>, <b>Calligraphy</b>, <b>Neon glow</b>, Dashed and Dotted. Marker brushes: flat, round and textured highlighter. <b>Width</b> (1-200) sets the size; <b>Opacity</b> makes it more transparent. Select a stroke to change its brush, size or colour afterwards.</p>
 <ul><li><b>Curve (J)</b> and <b>Polygon (G):</b> click point after point, double-click or press Enter to finish (Esc cancels, Shift keeps angles).
 Drag the small squares afterwards to reshape. Polygons can be filled.</li>
 <li><b>Spotlight (S) / oval (Z):</b> drag a box - everything outside it is darkened. Opacity sets how dark.</li>
@@ -140,6 +142,8 @@ hastighetssegment (t.ex. 15-20 s i 0,33x). Exportera till MP4, WebM eller GIF (l
 <h2>Projekt</h2>
 <p><b>Arkiv &gt; Spara projekt...</b> (Ctrl+Shift+P) sparar en bild eller video med alla objekt, tider, klipp, hastighet och zoom i en <b>.snapproj</b>-fil. Öppna den med <b>Arkiv &gt; Öppna projekt...</b> (Ctrl+Alt+O), via Öppna-dialogen eller genom att dra in filen i fönstret. Ett videoprojekt pekar på videofilen – håll dem tillsammans.</p>"""),
 ("tools", "Ritverktyg och kopiera objekt", """<h2>Ritverktyg</h2>
+<h2>Penslar (penna och markör)</h2>
+<p>Med Penna (P) eller Markör (M) väljer du en <b>pensel</b> i egenskapsraden. Pennor: Penna, Tuschpenna, <b>Blyertspenna</b>, <b>Krita</b>, <b>Vaxkrita</b>, <b>Kol</b>, <b>Airbrush</b>, <b>Akvarell</b>, <b>Kalligrafi</b>, <b>Neonsken</b>, Streckad och Prickad. Markörer: plan, rund och texturerad överstrykare. <b>Bredd</b> (1-200) styr storleken och <b>Genomskinlighet</b> gör strecket svagare. Markera ett streck för att ändra pensel, storlek eller färg efteråt.</p>
 <ul><li><b>Kurva (J)</b> och <b>Polygon (G):</b> klicka punkt för punkt, dubbelklicka eller tryck Enter för att avsluta (Esc avbryter, Shift håller vinklar).
 Dra i de små rutorna efteråt för att forma om. Polygoner kan fyllas.</li>
 <li><b>Spotlight (S) / rund (Z):</b> dra en ruta - allt utanför mörkas. Genomskinlighet styr hur mörkt.</li>
