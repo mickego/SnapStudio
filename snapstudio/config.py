@@ -63,7 +63,7 @@ DEFAULTS = {
     "series": {"source": "last", "interval": 5, "on_change": False, "threshold": 2.0, "max": 0, "folder": "",
                "region_name": ""},
     "record": {"format": "gif", "fps": 10, "max_seconds": 60, "max_seconds_mp4": 0, "gif_width": 800, "audio_mic": False, "audio_sys": False,
-               "mic_device": "", "sys_device": "", "clicks": False, "cursor": False, "keys": False, "keys_all": False},
+               "mic_device": "", "sys_device": "", "clicks": False, "cursor": False, "keys": False, "keys_all": False, "autozoom_log": True},
     "effects": {"enabled": False, "border_on": False, "border_width": 4, "border_color": "#000000",
                 "round_on": False, "round_radius": 12, "shadow_on": False, "shadow_offset": 8, "shadow_blur": 12,
                 "wm_on": False, "wm_text": "", "wm_image": "", "wm_pos": "br", "wm_opacity": 60, "wm_size": 4,

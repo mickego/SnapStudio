@@ -81,9 +81,10 @@ class Recorder(QObject):
             self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
         self.t0 = time.time()
         o = self.opts
-        if o.get("clicks") or o.get("keys") or o.get("cursor"):
+        if o.get("clicks") or o.get("keys") or o.get("cursor") or o.get("autozoom_log", True):
             self.tracker = recinput.InputTracker(self.t0, bool(o.get("clicks")), bool(o.get("keys")),
-                                                 bool(o.get("keys_all")), bool(o.get("cursor")))
+                                                 bool(o.get("keys_all")), bool(o.get("cursor")),
+                                                 log=bool(o.get("autozoom_log", True)))
             self.tracker.start()
         if self.fmt == "mp4" and (o.get("audio_mic") or o.get("audio_sys")):
             if not recaudio.available():
@@ -135,6 +136,7 @@ class Recorder(QObject):
         total = time.time() - self.t0
         if self.tracker is not None:
             self.tracker.stop()
+            self._write_events(total)
         if self.fmt == "mp4":
             try:
                 self.proc.stdin.close()
@@ -156,6 +158,23 @@ class Recorder(QObject):
             self._enc.done.connect(lambda p: self.finished.emit(p, msg + f" {len(self.frames)} frames."))
             self._enc.error.connect(lambda e: self.finished.emit("", f"GIF encoding failed: {e}"))
             self._enc.start()
+
+    def _write_events(self, total: float):
+        """Pointer track and clicks next to the video (used by Auto-zoom in the video editor)."""
+        tr = self.tracker
+        if tr is None or not tr.log or not (tr.clicklog or tr.track):
+            return
+        try:
+            import json
+            r = self.rect
+            rel = lambda x, y: (int(x - r.x()), int(y - r.y()))
+            data = {"version": 1, "size": [r.width(), r.height()], "duration": round(total, 3),
+                    "clicks": [[c[0], *rel(c[1], c[2]), c[3]] for c in tr.clicklog],
+                    "cursor": [[c[0], *rel(c[1], c[2])] for c in tr.track]}
+            with open(self.path + ".snapevents.json", "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        except Exception:
+            pass
 
     def _add_sound(self, total: float, msg: str):
         wavs, errs = [], []

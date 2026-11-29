@@ -95,6 +95,7 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     f.addRow(QLabel("<b>Show in the recording</b>"))
     f.addRow(b.check("record.cursor", "Mouse pointer"))
     f.addRow(b.check("record.clicks", "Mouse clicks (yellow = left, blue = right)"))
+    f.addRow(b.check("record.autozoom_log", "Save pointer movements and clicks for Auto-zoom in the video editor"))
     f.addRow(b.check("record.keys", "Keyboard shortcuts and special keys (Ctrl+C, Enter, F5 ...)"))
     f.addRow(b.check("record.keys_all", "Everything I type (careful - passwords would be visible!)"))
     tabs.addTab(w, "Recording")

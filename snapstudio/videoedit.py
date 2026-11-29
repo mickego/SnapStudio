@@ -14,6 +14,7 @@ from .icons import icon
 from .items import AnnBase, TextItem, item_from_dict
 from .theme import current
 from .vidtrack_ui import TrackMixin
+from .vidzoom import ZoomMixin, camera_at, apply_camera
 from . import vidtrack
 
 DEFAULT_LEN = 3.0      # seconds a new annotation is shown
@@ -79,6 +80,9 @@ class VideoScene(EditorScene):
             it.setVisible(a > 0.003 or ghost)
             it.setOpacity(0.28 if ghost else a)
             any_visible = any_visible or a > 0.003
+        cb = getattr(self, "on_time", None)
+        if preview and cb is not None:
+            cb(t)
         return any_visible
 
 
@@ -153,6 +157,17 @@ class TimelineWidget(QWidget):
             p.setPen(Qt.NoPen); p.setBrush(col)
             p.drawRoundedRect(QRectF(xa + 2, 2, min(tw, max(10, xb - xa - 4)), 13), 4, 4)
             p.setPen(QColor("#101010")); p.drawText(QPointF(xa + 6, 12), lab)
+        for z in getattr(tab, "zooms", ()):
+            xa, xb = self.x_of(z["t0"]), self.x_of(z["t1"])
+            col = QColor("#3ecf8e")
+            band = QColor(col); band.setAlpha(38)
+            p.fillRect(QRectF(xa, 0, xb - xa, h), band)
+            lab = f"zoom {tab.info.w / z['a'][2]:.1f}x"
+            f2 = QFont(self.font()); f2.setPixelSize(10); f2.setBold(True); p.setFont(f2)
+            tw = p.fontMetrics().horizontalAdvance(lab) + 8
+            p.setPen(Qt.NoPen); p.setBrush(col)
+            p.drawRoundedRect(QRectF(xa + 2, 17, min(tw, max(10, xb - xa - 4)), 13), 4, 4)
+            p.setPen(QColor("#101010")); p.drawText(QPointF(xa + 6, 27), lab)
         # lanes background
         for i, it in enumerate(self._lanes):
             y = self._lane_y(i)
@@ -477,7 +492,7 @@ class ExportVideoDialog(QDialog):
 
 
 # ============================================================================== tab
-class VideoTab(TrackMixin, EditorTab):
+class VideoTab(ZoomMixin, TrackMixin, EditorTab):
     """EditorTab for a video: the canvas shows the current frame, annotations live in time."""
     is_video = True
 
@@ -498,6 +513,9 @@ class VideoTab(TrackMixin, EditorTab):
         self._play_start = 0.0
         self._exporting = False
         self.speed_segments = []
+        self.zooms = []
+        self._cam_on = False
+        self.scene.on_time = self._apply_camera
         self.saved_idx = 0          # nothing to save until annotations are added
         self.crop_bar.hide()
         self.scene.apply_time(0.0, self.info.duration)
@@ -558,6 +576,16 @@ class VideoTab(TrackMixin, EditorTab):
         self.b_hide = QPushButton("Hide text...")
         self.b_hide.setToolTip("Find personal numbers, e-mail addresses and other sensitive text in the whole film and blur it")
         self.b_hide.clicked.connect(self.hide_text_dialog)
+        self.b_zoom = QPushButton("Zoom...")
+        self.b_zoom.setToolTip("Zoom into a part of the picture for a while (camera moves)")
+        self.b_zoom.clicked.connect(self.edit_zoom)
+        self.b_autozoom = QPushButton("Auto-zoom...")
+        self.b_autozoom.setToolTip("Create zoom areas automatically from the clicks and pointer movements saved with a recording")
+        self.b_autozoom.clicked.connect(self.auto_zoom)
+        self.chk_zoom = QCheckBox("Preview zoom")
+        self.chk_zoom.setChecked(True)
+        self.chk_zoom.setToolTip("Let the editor view follow the zoom while you play or scrub")
+        self.chk_zoom.toggled.connect(lambda _: self._apply_camera(self.t))
         self.b_speed = QPushButton("Speed...")
         self.b_speed.setToolTip("Slow motion / fast forward for parts of the film")
         self.b_speed.clicked.connect(self.edit_speed)
@@ -568,7 +596,7 @@ class VideoTab(TrackMixin, EditorTab):
                   self.lbl_trim):
             h.addWidget(x)
         h.addStretch(1)
-        h.addWidget(self.b_hide); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_export)
+        h.addWidget(self.b_hide); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_export)
         return w
 
     def _build_timing_panel(self) -> QWidget:
@@ -700,6 +728,8 @@ class VideoTab(TrackMixin, EditorTab):
         txt = "" if whole else f"  Export range {fmt_t(self.trim_in)} - {fmt_t(self.trim_out)}"
         if self.speed_segments:
             txt += f"  {len(self.speed_segments)} speed range(s)"
+        if self.zooms:
+            txt += f"  {len(self.zooms)} zoom(s)"
         self.lbl_trim.setText(txt)
 
     # ---- speed ranges
@@ -902,15 +932,20 @@ class VideoTab(TrackMixin, EditorTab):
         hints = QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing
 
         def compose(t, buf):
-            if not sc.apply_time(t, info.duration, preview=False):
+            visible = sc.apply_time(t, info.duration, preview=False)
+            cam = camera_at(self.zooms, t, info.w, info.h)
+            if not visible and cam is None:
                 return
             img = ve.image_from_buf(buf, info.w, info.h)
-            sc.base_image = img.copy() if any(getattr(i, "kind", "") == "blur" and i.isVisible()
-                                              for i in sc.ann_items()) else img
-            p = QPainter(img)
-            p.setRenderHints(hints)
-            sc.render(p, rect, rect)
-            p.end()
+            if visible:
+                sc.base_image = img.copy() if any(getattr(i, "kind", "") == "blur" and i.isVisible()
+                                                  for i in sc.ann_items()) else img
+                p = QPainter(img)
+                p.setRenderHints(hints)
+                sc.render(p, rect, rect)
+                p.end()
+            if cam is not None:
+                apply_camera(img, cam)
 
         def tick(i, total):
             prog.setValue(i)

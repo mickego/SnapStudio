@@ -536,6 +536,15 @@ class CanvasView(QGraphicsView):
         self.set_zoom(max(z, 0.02))
         self.centerOn(r.center())
 
+    def show_rect(self, r: QRectF):
+        """Zoom the view so that scene rectangle r fills the window (used for the video camera preview)."""
+        vp = self.viewport().size()
+        if r.width() <= 0 or r.height() <= 0:
+            return
+        self._auto_fit = False
+        self.set_zoom(min((vp.width() - 24) / r.width(), (vp.height() - 24) / r.height()))
+        self.centerOn(r.center())
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self._auto_fit:

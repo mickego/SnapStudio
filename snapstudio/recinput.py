@@ -52,8 +52,12 @@ def combo_label(vk: int, ctrl: bool, alt: bool, shift: bool, win: bool, shortcut
 class InputTracker:
     """Polls the mouse and keyboard on a background thread and keeps a time-stamped event list."""
 
-    def __init__(self, t0: float, clicks=True, keys=False, keys_all=False, cursor=True, hz=90):
+    def __init__(self, t0: float, clicks=True, keys=False, keys_all=False, cursor=True, hz=90, log=False):
         self.t0, self.clicks, self.keys, self.keys_all, self.cursor = t0, clicks, keys, keys_all, cursor
+        self.log = log                 # keep a plain click / cursor log for auto-zoom
+        self.clicklog: list = []       # [t, x, y, button]
+        self.track: list = []          # [t, x, y] ~10 per second, only when the pointer moved
+        self._last_track = (-1.0, -1, -1)
         self.hz = hz
         self.events: list = []         # ("click", t, x, y, button) | ("key", t, label)
         self.pos = (0, 0)
@@ -89,11 +93,17 @@ class InputTracker:
             t = time.time() - self.t0
             try:
                 self.pos = winapi.cursor_pos()
-                if self.clicks:
+                if self.log and t - self._last_track[0] >= 0.1 and self.pos != self._last_track[1:]:
+                    self._last_track = (t, self.pos[0], self.pos[1])
+                    self.track.append([round(t, 3), self.pos[0], self.pos[1]])
+                if self.clicks or self.log:
                     for vk, b in ((0x01, "L"), (0x02, "R"), (0x04, "M")):
                         d = winapi.key_down(vk)
                         if d and vk not in down:
-                            self.add(("click", t, self.pos[0], self.pos[1], b))
+                            if self.clicks:
+                                self.add(("click", t, self.pos[0], self.pos[1], b))
+                            if self.log:
+                                self.clicklog.append([round(t, 3), self.pos[0], self.pos[1], b])
                         (down.add if d else down.discard)(vk)
                 if self.keys:
                     ctrl, alt, shift = (winapi.key_down(v) for v in (0x11, 0x12, 0x10))

@@ -43,7 +43,13 @@ objects you can move, retime and delete, and Ctrl+Z undoes the whole batch.</p>
 ("video", "Video editor", """<h2>Video editor</h2>
 <p>Add text, boxes, arrows, pen, highlight, blur and speech bubbles. Each object has <b>from/to</b> times, opacity and fade in/out.
 Drag objects on the timeline to move them, drag edges to resize. Set trim in/out, change whole-film speed or add speed segments
-(e.g. 15-20 s at 0.33x). Export to MP4, WebM or GIF (audio kept).</p>"""),
+(e.g. 15-20 s at 0.33x). Export to MP4, WebM or GIF (audio kept).</p>
+<h2>Zoom</h2>
+<p>Press <b>Zoom...</b>, add a zoom, set from/to time and click on the picture (or drag an area) to zoom there. Tick <b>Move to a second area</b> to let the camera glide to another place. Zoom in/out is smooth. Green bands on the timeline show the zooms; <b>Preview zoom</b> lets the editor follow them.</p>
+<h2>Auto-zoom</h2>
+<p>Videos recorded with SnapStudio save every click and the pointer movements next to the file (option <b>Save pointer movements and clicks</b> in Settings &gt; Recording). Press <b>Auto-zoom...</b> to let the camera zoom in at every click, or follow the pointer. Then fine-tune under <b>Zoom...</b>.</p>
+<h2>Projects</h2>
+<p><b>File &gt; Save project...</b> (Ctrl+Shift+P) saves an image or video with all objects, timing, trim, speed and zoom to a <b>.snapproj</b> file. Open it with <b>File &gt; Open project...</b> (Ctrl+Alt+O), by double-clicking the file in the Open dialog or by dragging it into the window. A video project links to the video file - keep them together.</p>"""),
 ("tools", "Drawing tools and copying objects", """<h2>Drawing tools</h2>
 <ul><li><b>Curve (J)</b> and <b>Polygon (G):</b> click point after point, double-click or press Enter to finish (Esc cancels, Shift keeps angles).
 Drag the small squares afterwards to reshape. Polygons can be filled.</li>
@@ -126,7 +132,13 @@ objekt som du kan flytta, tidsätta om och ta bort, och Ctrl+Z ångrar hela omg�
 ("video", "Videoeditor", """<h2>Videoeditor</h2>
 <p>Lägg till text, rutor, pilar, penna, markering, oskärpa och pratbubblor. Varje objekt har <b>från/till</b>-tider, genomskinlighet och in-/uttoning.
 Dra objekt på tidslinjen för att flytta, dra i kanterna för att ändra längd. Ställ in klipp in/ut, ändra hastighet för hela filmen eller lägg till
-hastighetssegment (t.ex. 15-20 s i 0,33x). Exportera till MP4, WebM eller GIF (ljudet behålls).</p>"""),
+hastighetssegment (t.ex. 15-20 s i 0,33x). Exportera till MP4, WebM eller GIF (ljudet behålls).</p>
+<h2>Zoom</h2>
+<p>Tryck <b>Zooma...</b>, lägg till en zoom, ange från/till-tid och klicka på bilden (eller dra ett område) för att zooma där. Bocka i <b>Flytta till ett andra område</b> så glider kameran till en annan plats. In- och utzoomning är mjuk. Gröna band på tidslinjen visar zoomningarna; <b>Förhandsgranska zoom</b> låter editorn följa dem.</p>
+<h2>Autozoom</h2>
+<p>Videor som spelats in med SnapStudio sparar varje klick och musens rörelser bredvid filen (alternativet <b>Spara musrörelser och klick</b> under Inställningar &gt; Inspelning). Tryck <b>Autozoom...</b> så zoomar kameran in vid varje klick, eller följer musen. Finjustera sedan under <b>Zooma...</b>.</p>
+<h2>Projekt</h2>
+<p><b>Arkiv &gt; Spara projekt...</b> (Ctrl+Shift+P) sparar en bild eller video med alla objekt, tider, klipp, hastighet och zoom i en <b>.snapproj</b>-fil. Öppna den med <b>Arkiv &gt; Öppna projekt...</b> (Ctrl+Alt+O), via Öppna-dialogen eller genom att dra in filen i fönstret. Ett videoprojekt pekar på videofilen – håll dem tillsammans.</p>"""),
 ("tools", "Ritverktyg och kopiera objekt", """<h2>Ritverktyg</h2>
 <ul><li><b>Kurva (J)</b> och <b>Polygon (G):</b> klicka punkt för punkt, dubbelklicka eller tryck Enter för att avsluta (Esc avbryter, Shift håller vinklar).
 Dra i de små rutorna efteråt för att forma om. Polygoner kan fyllas.</li>

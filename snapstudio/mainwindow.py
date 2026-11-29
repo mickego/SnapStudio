@@ -25,6 +25,7 @@ from .theme import apply_theme
 from .features import FeaturesMixin
 from .ai_ui import AiMixin
 from .objclip import ObjClipMixin
+from .project import ProjectMixin, EXT as PROJ_EXT
 from .guide import GuideMixin
 from . import i18n
 
@@ -37,7 +38,7 @@ TOOLS = [("select", "Select / move (V)"), ("pen", "Pen (P)"), ("marker", "Marker
          ("spotlight", "Spotlight - darken everything else (S)"), ("spotlight_oval", "Oval spotlight (Z)"), ("eraser", "Smart eraser - removes objects, cuts pen strokes (Q)")]
 
 
-class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
+class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin, QMainWindow):
     def __init__(self, cfg, start_hidden=False):
         super().__init__()
         self.cfg = cfg
@@ -170,6 +171,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
                            tip="Select an area on screen and copy its text")
         self.a_open = A("Open...", self.open_dialog, "Ctrl+O", "open")
         self.a_open_video = A("Open video to edit...", self.open_video_dialog, "Ctrl+Shift+O", "video")
+        self._project_actions()
         self.a_paste = A("Paste as new image", self.paste_new, "Ctrl+V")
         self.a_save = A("Save", lambda: self.save_tab(), "Ctrl+S", "save")
         self.a_saveas = A("Save as...", lambda: self.save_tab(True), "Ctrl+Shift+S")
@@ -223,11 +225,11 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
     def _build_menus(self):
         mb = self.menuBar()
         m = mb.addMenu("&File")
-        m.addActions([self.a_open, self.a_open_video, self.a_paste])
+        m.addActions([self.a_open, self.a_open_video, self.a_openproj, self.a_paste])
         self.recent_menu = m.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         m.addSeparator()
-        m.addActions([self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_folder])
+        m.addActions([self.a_save, self.a_saveas, self.a_saveproj, self.a_saveproj_as, self.a_copy, self.a_print, self.a_ext, self.a_folder])
         m.addSeparator()
         m.addActions([self.a_close, self.a_quit])
         m = mb.addMenu("&Edit")
@@ -486,7 +488,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
     def _update_actions(self):
         t = self.cur()
         has = t is not None
-        for a in (self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img,
+        for a in (self.a_saveproj, self.a_saveproj_as, self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img,
                   self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
             a.setEnabled(has)
         for a in self.tool_actions.values():
@@ -532,8 +534,10 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
             if r == QMessageBox.Cancel:
                 return False
-            if r == QMessageBox.Save and not self.save_tab():
-                return False
+            if r == QMessageBox.Save:
+                ok = self.save_project() if getattr(t, "project_path", None) else self.save_tab()
+                if not ok:
+                    return False
         self.tabs.removeTab(i)
         t.deleteLater()
         self._tab_changed()
@@ -590,7 +594,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
     # ------------------------------------------------------------------ files
     def open_dialog(self):
         start = self.cfg.get("last_dir") or self.cfg.get("save_dir")
-        files, _ = QFileDialog.getOpenFileNames(self, "Open images", start, imaging.OPEN_FILTER)
+        files, _ = QFileDialog.getOpenFileNames(self, "Open images", start, imaging.OPEN_FILTER + ";;SnapStudio project (*" + PROJ_EXT + ")")
         for f in files:
             self.open_path(f)
 
@@ -628,6 +632,9 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, GuideMixin, QMainWindow):
         self._notify("Video exported", os.path.basename(out))
 
     def open_path(self, path: str):
+        if path.lower().endswith(PROJ_EXT):
+            self.open_project(path)
+            return
         if ve.is_video(path) and not path.lower().endswith(".gif"):
             self.open_video(path)
             return

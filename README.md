@@ -89,6 +89,12 @@ Open an MP4 (or MOV, MKV, AVI, WebM, GIF) with **File > Open video to edit...** 
 * Undo / redo (Ctrl+Z / Ctrl+Y) covers every annotation and timing change.
 
 * **Speed per part of the film**: press **Speed...** next to the timeline and add ranges, e.g. 15-20 s at 0.333x (slow motion) and 35-50 s at 2x (fast forward); everything else plays at normal speed. The ranges are shown as coloured bands on the timeline (blue = slower, orange = faster) and the dialog shows the resulting film length. Annotations keep following the picture and the audio is retimed per range with the same pitch.
+* **Zoom**: press **Zoom...**, add a zoom, set from/to time and click on the picture (or drag an area). Optionally tick *Move to a second area* so the camera glides from one place to another. Smooth ease in/out; green bands on the timeline; *Preview zoom* makes the editor follow the camera. Works for MP4, WebM and GIF together with speed and trim.
+* **Auto-zoom**: SnapStudio recordings save clicks and pointer movements (`<video>.snapevents.json`, option in Settings > Recording). In the video editor press **Auto-zoom...** to zoom in at every click or follow the pointer, then fine-tune under **Zoom...**.
+
+## Projects
+
+**File > Save project...** (Ctrl+Shift+P) writes a `.snapproj` file with the picture (images) or a link to the video plus all objects, timing, trim, speed segments and zooms. **File > Open project...** (Ctrl+Alt+O), the Open dialog or drag-and-drop opens it again. Keep a video project and its video together (the project looks next to itself if the path changed).
 * **Speed / length of the whole film**: in the export dialog set a speed (e.g. 0.33x) or type the new length (e.g. 20 s -> 60 s). Slow motion duplicates frames, or tick *Smooth slow motion* to interpolate them. The audio is stretched with the same factor and keeps its pitch. Annotation times always refer to the original film.
 
 Notes: the preview plays without sound (the exported file has the audio); the annotations are not saved as a project, so export before you close the tab.
