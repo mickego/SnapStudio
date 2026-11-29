@@ -55,10 +55,8 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-            echo "pre=false" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=build-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-            echo "pre=true" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish GitHub release
@@ -67,6 +65,8 @@ jobs:
           tag_name: ${{ steps.rel.outputs.tag }}
           name: SnapStudio ${{ steps.rel.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ steps.rel.outputs.pre == 'true' }}
+          prerelease: false
+          draft: false
+          make_latest: true
           generate_release_notes: true
           files: dist/SnapStudio.exe
