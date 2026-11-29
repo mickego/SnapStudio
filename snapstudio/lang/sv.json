@@ -602,5 +602,15 @@
  "Highlighter (flat)": "Överstrykare (plan)",
  "Highlighter (round)": "Överstrykare (rund)",
  "Textured highlighter": "Texturerad överstrykare",
- "Brush for the pen and marker tools: pencil, chalk, crayon, airbrush ...": "Pensel för penna och markör: blyerts, krita, vaxkrita, airbrush ..."
+ "Brush for the pen and marker tools: pencil, chalk, crayon, airbrush ...": "Pensel för penna och markör: blyerts, krita, vaxkrita, airbrush ...",
+ "Rotate object 90° clockwise": "Rotera objekt 90° medurs",
+ "Rotate object 90° counter-clockwise": "Rotera objekt 90° moturs",
+ "Rotate object by angle...": "Rotera objekt med vinkel...",
+ "Mirror object horizontally": "Spegla objekt horisontellt",
+ "Mirror object vertically": "Spegla objekt vertikalt",
+ "Reset rotation / size / mirroring": "Återställ rotation / storlek / spegling",
+ "Object: rotate / mirror": "Objekt: rotera / spegla",
+ "Select an object first (not blur or spotlight boxes).": "Markera ett objekt först (inte oskärpa eller spotlight).",
+ "Rotate object": "Rotera objekt",
+ "Angle in degrees (positive = clockwise):": "Vinkel i grader (positivt = medurs):"
 }

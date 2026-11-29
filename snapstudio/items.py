@@ -4,7 +4,7 @@ import math
 from . import brushes
 from PySide6.QtCore import Qt, QRectF, QPointF, QLineF
 from PySide6.QtGui import (QBrush, QColor, QFont, QPainter, QPainterPath, QPainterPathStroker,
-                           QPen, QPolygonF, QImage)
+                           QPen, QPolygonF, QImage, QTransform)
 from PySide6.QtWidgets import (QGraphicsDropShadowEffect, QGraphicsItem, QGraphicsTextItem, QStyle)
 
 HANDLE_PX = 9.0       # on-screen handle size
@@ -71,12 +71,18 @@ class AnnBase(QGraphicsItem):
         return super().itemChange(change, value)
 
     def base_dict(self) -> dict:
-        return {"kind": self.kind, "props": dict(self.props), "pos": [self.pos().x(), self.pos().y()],
-                "z": self.zValue()}
+        d = {"kind": self.kind, "props": dict(self.props), "pos": [self.pos().x(), self.pos().y()],
+             "z": self.zValue()}
+        t = self.transform()
+        if not t.isIdentity():
+            d["xf"] = [t.m11(), t.m12(), t.m21(), t.m22(), t.dx(), t.dy()]
+        return d
 
     def _restore_base(self, d: dict):
         self.setPos(*d.get("pos", (0, 0)))
         self.setZValue(d.get("z", 0))
+        if d.get("xf"):
+            self.setTransform(QTransform(*d["xf"]))
 
     def draw_handle(self, p: QPainter, pt: QPointF):
         z = zoom_of(self)
@@ -614,14 +620,20 @@ class TextItem(QGraphicsTextItem):
             p.drawRect(self.boundingRect())
 
     def to_dict(self):
-        return {"kind": "text", "props": dict(self.props), "pos": [self.pos().x(), self.pos().y()],
-                "z": self.zValue(), "text": self.toPlainText()}
+        d = {"kind": "text", "props": dict(self.props), "pos": [self.pos().x(), self.pos().y()],
+             "z": self.zValue(), "text": self.toPlainText()}
+        t = self.transform()
+        if not t.isIdentity():
+            d["xf"] = [t.m11(), t.m12(), t.m21(), t.m22(), t.dx(), t.dy()]
+        return d
 
     @staticmethod
     def from_dict(d):
         it = TextItem(d["props"], d.get("text", ""))
         it.setPos(*d.get("pos", (0, 0)))
         it.setZValue(d.get("z", 0))
+        if d.get("xf"):
+            it.setTransform(QTransform(*d["xf"]))
         return it
 
 

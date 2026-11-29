@@ -47,6 +47,10 @@ Pen, marker, line, arrow, rectangle, ellipse, text, numbered steps, highlight, b
 Image menu: crop, auto-crop, resize, canvas, rotate/flip, adjust colors, filters, border, shadow, round corners, **Auto-mask sensitive text**,
 **Translate text in image**, **Apply effects / watermark**.
 
+## Resize, rotate, mirror objects
+
+Every object (pen stroke, text, line, shape ...) gets a frame with handles when selected: corners resize (Alt = free), side handles stretch, the round handle rotates (Shift = 15 degree steps). **Edit > Object: rotate / mirror** has 90 degree turns, rotate by angle, mirror horizontally / vertically and reset. Stored with the object (undo, copy/paste, projects). Blur and spotlight boxes stay upright.
+
 ## Brushes
 
 Pen and marker have a **brush** list in the property bar: Pen, Felt-tip, Pencil, Chalk, Crayon, Charcoal, Airbrush, Watercolour, Calligraphy, Neon glow, Dashed, Dotted, and for the marker flat / round / textured highlighter. Size 1-200 px. Textured brushes look the same when redrawn or exported, and strokes can be re-brushed or resized after drawing.

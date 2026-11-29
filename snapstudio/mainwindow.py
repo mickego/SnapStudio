@@ -27,6 +27,7 @@ from .ai_ui import AiMixin
 from . import brushes
 from .i18n import tr
 from .objclip import ObjClipMixin
+from .objxform import ObjXformMixin
 from .project import ProjectMixin, EXT as PROJ_EXT
 from .guide import GuideMixin
 from . import i18n
@@ -40,7 +41,7 @@ TOOLS = [("select", "Select / move (V)"), ("pen", "Pen (P)"), ("marker", "Marker
          ("spotlight", "Spotlight - darken everything else (S)"), ("spotlight_oval", "Oval spotlight (Z)"), ("eraser", "Smart eraser - removes objects, cuts pen strokes (Q)")]
 
 
-class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin, QMainWindow):
+class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMixin, GuideMixin, QMainWindow):
     def __init__(self, cfg, start_hidden=False):
         super().__init__()
         self.cfg = cfg
@@ -188,6 +189,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
         self.a_del = A("Delete selected", lambda: self.cur() and self.cur().scene.delete_selected(), None, "trash")
         self.a_dup = A("Duplicate selected", lambda: self.cur() and self.cur().duplicate_selected(), "Ctrl+D")
         self._objclip_actions()
+        self._xform_actions()
         self.a_guide = A("Step-by-step guide...", self.start_guide, "Ctrl+Shift+T", None,
                          "Click through a program - every click becomes a numbered step you can write up and export")
         self.a_selall = A("Select all", lambda: self.cur() and self.cur().select_all(), "Ctrl+A")
@@ -238,6 +240,12 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
         m.addActions([self.a_undo, self.a_redo])
         m.addSeparator()
         m.addActions([self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back])
+        om = m.addMenu("Object: rotate / mirror")
+        om.addActions(self.xform_actions[:3])
+        om.addSeparator()
+        om.addActions(self.xform_actions[3:5])
+        om.addSeparator()
+        om.addAction(self.a_xreset)
         m = mb.addMenu("&Capture")
         m.addActions([self.a_region, self.a_window, self.a_active, self.a_full, self.a_free, self.a_scroll, self.a_repeat])
         m.addSeparator()
@@ -532,6 +540,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ProjectMixin, GuideMixin,
     def _update_actions(self):
         t = self.cur()
         has = t is not None
+        for a in self.xform_actions:
+            a.setEnabled(has)
         for a in (self.a_saveproj, self.a_saveproj_as, self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img,
                   self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
             a.setEnabled(has)

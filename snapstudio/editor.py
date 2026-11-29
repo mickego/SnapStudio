@@ -146,6 +146,11 @@ class EditorScene(QGraphicsScene):
         self._start = QPointF()
         self.crop_item: CropItem | None = None
         self.set_base(image)
+        from .objxform import TransformBox
+        self.xbox = TransformBox(self)
+        self.addItem(self.xbox)
+        self.selectionChanged.connect(self.xbox.refresh)
+        self.changed.connect(lambda *_: self.xbox.refresh())
 
     # ---- base image ----
     def set_base(self, img: QImage):
@@ -765,6 +770,7 @@ class EditorTab(QWidget):
         self.view.viewport().setCursor(Qt.ArrowCursor if tool == "select" else Qt.CrossCursor)
         if tool != "select":
             self.scene.clearSelection()
+        self.scene.xbox.refresh()
         self.tool_changed.emit(tool)
 
     # ---- history ----
