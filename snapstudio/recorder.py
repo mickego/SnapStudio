@@ -41,6 +41,7 @@ class _GifEncoder(QThread):
 
 class Recorder(QObject):
     tick = Signal(float)
+    stopping = Signal()            # recording stopped, the file is being finished
     finished = Signal(str, str)    # path or "", message
 
     def __init__(self, rect: QRect, path: str, fmt="gif", fps=10, max_seconds=60, gif_width=800, parent=None, opts=None):
@@ -134,22 +135,18 @@ class Recorder(QObject):
         self.active = False
         self.timer.stop()
         total = time.time() - self.t0
-        if self.tracker is not None:
-            self.tracker.stop()
-            self._write_events(total)
+        try:
+            if self.tracker is not None:
+                self.tracker.stop()
+                self._write_events(total)
+        except Exception:
+            pass
         if self.fmt == "mp4":
-            try:
-                self.proc.stdin.close()
-                self.proc.wait(timeout=60)
-                err = self.proc.stderr.read().decode("utf-8", "replace")
-            except Exception as e:  # noqa
-                err = str(e)
-            ok = os.path.exists(self.video_path) and os.path.getsize(self.video_path) > 0
-            if ok and self.sources:
-                ok, msg = self._add_sound(total, msg)
-            elif ok and self.audio_note:
-                msg += " " + self.audio_note
-            self.finished.emit(self.path if ok else "", msg if ok else f"ffmpeg failed: {err[-300:]}")
+            # Finishing (ffmpeg, sound, mux) can take a while: do it off the GUI thread and ALWAYS report back,
+            # so the stop bar can never get stuck.
+            self.stopping.emit()
+            import threading
+            threading.Thread(target=self._finalize_mp4, args=(total, msg), daemon=True).start()
         else:
             if not self.frames:
                 self.finished.emit("", "No frames captured.")
@@ -158,6 +155,44 @@ class Recorder(QObject):
             self._enc.done.connect(lambda p: self.finished.emit(p, msg + f" {len(self.frames)} frames."))
             self._enc.error.connect(lambda e: self.finished.emit("", f"GIF encoding failed: {e}"))
             self._enc.start()
+
+    def _finalize_mp4(self, total: float, msg: str):
+        err = ""
+        try:
+            try:
+                self.proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                self.proc.wait(timeout=60)
+            except Exception:
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+            try:
+                err = self.proc.stderr.read().decode("utf-8", "replace")
+            except Exception:
+                pass
+            ok = os.path.exists(self.video_path) and os.path.getsize(self.video_path) > 0
+            if ok and self.sources:
+                try:
+                    ok, msg = self._add_sound(total, msg)
+                except Exception as e:  # noqa - keep the picture even if the sound step fails
+                    if os.path.exists(self.video_path) and not os.path.exists(self.path):
+                        try:
+                            os.replace(self.video_path, self.path)
+                        except Exception:
+                            pass
+                    ok = os.path.exists(self.path)
+                    msg += f" No sound: {e}"
+            elif ok and self.audio_note:
+                msg += " " + self.audio_note
+            if ok and not os.path.exists(self.path) and os.path.exists(self.video_path):
+                os.replace(self.video_path, self.path)
+            self.finished.emit(self.path if ok else "", msg if ok else f"ffmpeg failed: {err[-300:]}")
+        except Exception as e:  # noqa
+            self.finished.emit(self.path if os.path.exists(self.path) else "", f"Recording finish failed: {e}")
 
     def _write_events(self, total: float):
         """Pointer track and clicks next to the video (used by Auto-zoom in the video editor)."""

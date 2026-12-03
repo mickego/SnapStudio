@@ -71,5 +71,12 @@ class RecordBar(QWidget):
                 return True
         return False
 
+    def set_saving(self):
+        self.lbl.setText("Saving the recording...")
+        for b in self.findChildren(type(self.layout().itemAt(1).widget())):
+            b.setEnabled(False)
+            b.setText("...")
+        self.adjustSize()
+
     def set_time(self, t: float):
         self.lbl.setText(f"● REC {int(t // 60):02d}:{int(t % 60):02d}")

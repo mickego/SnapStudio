@@ -389,6 +389,7 @@ class FeaturesMixin:
         if geo is not None:
             self._rec_bar = RecordBar(lrect, geo)
             self._rec_bar.stop_clicked.connect(rec.stop)
+            rec.stopping.connect(self._rec_bar.set_saving)
             if self._rec_bar.visible_ok:
                 self._rec_bar.show()
         self.tray.setToolTip("Recording... press the hotkey again or use the tray menu to stop")
