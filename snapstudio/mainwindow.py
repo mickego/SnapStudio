@@ -18,6 +18,7 @@ from .config import HOTKEY_LABELS
 from .dialogs import (AdjustDialog, CanvasDialog, ColorButton, ExportDialog, OcrDialog, ResizeDialog,
                       SettingsDialog, SimpleDialog)
 from .editor import EditorTab
+from . import editor
 from . import videoengine as ve
 from .icons import icon
 from .items import AnnBase, PathItem, TextItem
@@ -38,7 +39,7 @@ TOOLS = [("select", "Select / move (V)"), ("pen", "Pen (P)"), ("marker", "Marker
          ("redact", "Redact - black box (X)"), ("crop", "Crop (C)"), ("picker", "Color picker (I)"),
          ("ocr", "Read text from area (O)"),
          ("curve", "Curve - click points, double-click to finish (J)"), ("polygon", "Polygon - click points, double-click to finish (G)"),
-         ("spotlight", "Spotlight - darken everything else (S)"), ("spotlight_oval", "Oval spotlight (Z)"), ("eraser", "Smart eraser - removes objects, cuts pen strokes (Q)")]
+         ("magnify", "Magnifier callout - enlarge a detail (W)"), ("stamp", "Stamps and symbols (K)"), ("spotlight", "Spotlight - darken everything else (S)"), ("spotlight_oval", "Oval spotlight (Z)"), ("eraser", "Smart eraser - removes objects, cuts pen strokes (Q)")]
 
 
 class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMixin, GuideMixin, QMainWindow):
@@ -53,8 +54,10 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.setAcceptDrops(True)
         self.tool_props = dict(cfg.get("tool"))
         self.cap = CaptureManager(cfg, self)
+        editor.SNAP["on"] = bool(cfg.get("snap_shapes"))
         self.cap.captured.connect(self._on_captured)
         self.cap.failed.connect(lambda m: self._notify("Capture failed", m))
+        self.cap.info.connect(lambda t, m: self._notify(t, m))
         self.cap.busy_changed.connect(self._on_busy)
         self.hotkeys = None
         self.counter = 1
@@ -97,7 +100,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self._welcome_btns = []
         items = [("region", "Region", "region"), ("window", "Window", "window"), ("fullscreen", "Full screen", "fullscreen"),
                  ("freehand", "Freehand", "freehand"), ("scroll", "Scrolling", "scroll"), ("ocr", "Region to text", "ocr"),
-                 ("open", "Open image...", "open"), ("video", "Edit a video...", "video")]
+                 ("element", "Element", "element"), ("open", "Open image...", "open"), ("video", "Edit a video...", "video")]
         for i, (ic, label, key) in enumerate(items):
             b = QPushButton(icon(ic), "  " + label)
             b.setObjectName("card"); b.setProperty("ik", ic); b.setCursor(Qt.PointingHandCursor)
@@ -164,6 +167,16 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         A = self._act
         self.a_region = A("Region", lambda: self.start_capture("region"), ic="region", tip="Capture a region")
         self.a_window = A("Window", lambda: self.start_capture("window"), ic="window", tip="Pick a window or control")
+        self.a_element = A("Element (button, menu, panel)", lambda: self.start_capture("element"), ic="element",
+                           tip="Point at a button, menu or panel - it is outlined automatically; scroll to make it larger or smaller")
+        self.a_colorpick = A("Pick a colour from the screen", lambda: self.start_capture("colorpick"), ic="colorpick",
+                             tip="Magnifier with pixel grid; click copies the HEX code, Ctrl+click copies RGB")
+        self.a_ruler = A("Screen ruler (measure pixels)", lambda: self.start_capture("ruler"), ic="ruler",
+                         tip="Drag to measure distance and size in pixels; the size is copied")
+        self.a_pin_cap = A("Capture and pin to screen", lambda: self.start_capture("region", "pin"), ic="pin",
+                           tip="Select an area; it floats on top of all windows like a sticky note")
+        self.a_pin_cur = A("Pin this image to the screen", lambda: self.pin_current(), ic="pin")
+        self.a_unpin = A("Close all pinned images", lambda: __import__("snapstudio.pin", fromlist=["x"]).close_all())
         self.a_active = A("Active window", lambda: self.start_capture("active_window"), ic="active")
         self.a_full = A("Full screen", lambda: self.start_capture("fullscreen"), ic="fullscreen", tip="All monitors")
         self.a_free = A("Freehand", lambda: self.start_capture("freehand"), ic="freehand", tip="Draw around an area")
@@ -179,6 +192,11 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.a_save = A("Save", lambda: self.save_tab(), "Ctrl+S", "save")
         self.a_saveas = A("Save as...", lambda: self.save_tab(True), "Ctrl+Shift+S")
         self.a_copy = A("Copy image", self.copy_image, "Ctrl+C", "copy")
+        self.a_send = {k: A(lbl, lambda k=k: self.send_to(k), None, "copy", tip="Puts the picture into " + lbl.split(" ")[-1] + " (Windows; the program must be installed)")
+                       for k, lbl in (("word", "Send to Word"), ("powerpoint", "Send to PowerPoint"),
+                                      ("excel", "Send to Excel"), ("outlook", "Send to Outlook (new e-mail)"))}
+        self.a_combine = A("Combine images / PDF...", self.combine_images, None, "copy",
+                           tip="Put several pictures together into one picture, or save them as a PDF with one picture per page")
         self.a_print = A("Print...", self.print_image, "Ctrl+P")
         self.a_ext = A("Open in default app", self.open_external)
         self.a_folder = A("Show in folder", self.show_in_folder)
@@ -212,7 +230,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             a = QAction(icon(name), tip, self)
             a.setProperty("ik", name)
             a.setToolTip(tip)
-            a.setCheckable(name not in ("crop",))
+            a.setCheckable(name not in ("crop", "stamp"))
             if a.isCheckable():
                 self.tool_group.addAction(a)
             a.triggered.connect(lambda _=False, n=name: self._set_tool(n))
@@ -221,7 +239,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.build_feature_actions()
         # delay
         self.delay_box = QComboBox()
-        for s in (0, 1, 2, 3, 5, 10):
+        for s in (0, 1, 2, 3, 4, 5, 7, 10):
             self.delay_box.addItem("No delay" if s == 0 else f"Delay {s} s", s)
         self.delay_box.setCurrentIndex(max(0, self.delay_box.findData(self.cfg.get("delay"))))
         self.delay_box.currentIndexChanged.connect(lambda: self.cfg.set("delay", self.delay_box.currentData()))
@@ -234,6 +252,9 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         m.addSeparator()
         m.addActions([self.a_save, self.a_saveas, self.a_saveproj, self.a_saveproj_as, self.a_copy, self.a_print, self.a_ext, self.a_folder])
+        sm = m.addMenu("Send to")
+        sm.addActions(list(self.a_send.values()))
+        m.addAction(self.a_combine)
         m.addSeparator()
         m.addActions([self.a_close, self.a_quit])
         m = mb.addMenu("&Edit")
@@ -247,7 +268,12 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         om.addSeparator()
         om.addAction(self.a_xreset)
         m = mb.addMenu("&Capture")
-        m.addActions([self.a_region, self.a_window, self.a_active, self.a_full, self.a_free, self.a_scroll, self.a_repeat])
+        m.addActions([self.a_region, self.a_window, self.a_element, self.a_active, self.a_full, self.a_free, self.a_scroll,
+                       self.a_repeat])
+        m.addSeparator()
+        m.addActions([self.a_colorpick, self.a_ruler])
+        m.addSeparator()
+        m.addActions([self.a_pin_cap, self.a_pin_cur, self.a_unpin])
         m.addSeparator()
         m.addAction(self.a_ocr_cap)
         m.addAction(self.a_guide)
@@ -287,7 +313,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
     def _build_toolbars(self):
         tb = QToolBar("Capture")
         tb.setIconSize(QSize(24, 24)); tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); tb.setMovable(False)
-        tb.addActions([self.a_region, self.a_window, self.a_full, self.a_free, self.a_scroll, self.a_ocr_cap])
+        tb.addActions([self.a_region, self.a_window, self.a_element, self.a_full, self.a_free, self.a_scroll, self.a_ocr_cap])
         tb.addWidget(self.delay_box)
         tb.addSeparator()
         tb.addActions([self.a_open, self.a_save, self.a_copy, self.a_undo, self.a_redo, self.a_settings])
@@ -297,8 +323,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             tb.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonIconOnly)
         # tool palette
         cols = (("select", "pen", "marker", "line", "arrow", "rect", "ellipse", "text", "bubble", "step"),
-                ("highlight", "blur", "redact", "crop", "picker", "ocr", "curve", "polygon", "spotlight",
-                 "spotlight_oval", "eraser"))
+                ("highlight", "blur", "redact", "crop", "picker", "ocr", "curve", "polygon", "magnify", "spotlight",
+                 "spotlight_oval", "eraser", "stamp"))
         seps = ("select", "marker", "ellipse", "bubble", "redact", "picker", "ocr", "polygon", "spotlight_oval")
         for ci, names in enumerate(cols):
             lt = QToolBar("Tools" if ci == 0 else "Tools 2")
@@ -439,8 +465,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
     def _build_tray(self):
         self.tray = QSystemTrayIcon(icon("app"), self)
         menu = QMenu()
-        menu.addActions([self.a_region, self.a_window, self.a_active, self.a_full, self.a_free, self.a_scroll,
-                         self.a_repeat, self.a_quick, self.a_repeat_quick, self.a_fixed, self.a_ocr_cap])
+        menu.addActions([self.a_region, self.a_window, self.a_element, self.a_active, self.a_full, self.a_free, self.a_scroll,
+                         self.a_pin_cap, self.a_colorpick, self.a_ruler, self.a_repeat, self.a_quick, self.a_repeat_quick, self.a_fixed, self.a_ocr_cap])
         sm = menu.addMenu("Saved regions")
         sm.aboutToShow.connect(lambda: self._fill_saved(sm))
         menu.addSeparator()
@@ -471,16 +497,63 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             self.tray.showMessage(title, msg, QSystemTrayIcon.Information, 3500)
 
     def _set_tool(self, name):
+        if name == "stamp":
+            self.add_stamp()
+            return
         t = self.cur()
         if t:
             t.set_tool(name)
         if name == "crop":
             self.tool_actions["select"].setChecked(True)
 
-    def make_filename(self, ext):
+    def add_stamp(self):
+        t = self.cur()
+        if not t:
+            return
+        from .stamps import StampDialog
+        from .items import TextItem
+        d = StampDialog(self)
+        if d.exec() != d.Accepted or not d.chosen:
+            return
+        sc = t.scene
+        props = sc.props_for("text")
+        props["font_size"] = 64
+        props["bold"] = False
+        props["shadow"] = False
+        it = TextItem(props, d.chosen)
+        c = t.view.mapToScene(t.view.viewport().rect().center())
+        it.setPos(c.x() - 30, c.y() - 40)
+        it.setZValue(sc.next_z())
+        sc.addItem(it)
+        sc.clearSelection()
+        it.setSelected(True)
+        sc.commit()
+        self.tool_actions["select"].setChecked(True)
+
+    def _fill_tokens(self, text: str, counter: int | None = None) -> str:
+        import re
         now = datetime.datetime.now()
-        base = self.cfg.get("filename").replace("{date}", now.strftime("%Y-%m-%d")).replace("{time}", now.strftime("%H-%M-%S"))
+        title, app = getattr(self.cap, "last_title", ""), getattr(self.cap, "last_app", "")
+        clean = lambda s: re.sub(r'[\\/:*?"<>|]+', "_", s).strip(" ._")[:60] or "screenshot"
+        vals = {"{date}": now.strftime("%Y-%m-%d"), "{time}": now.strftime("%H-%M-%S"), "{YYYY}": now.strftime("%Y"),
+                "{MM}": now.strftime("%m"), "{DD}": now.strftime("%d"), "{hh}": now.strftime("%H"),
+                "{mm}": now.strftime("%M"), "{ss}": now.strftime("%S"), "{title}": clean(title), "{app}": clean(re.sub(r"\.exe$", "", app, flags=re.I))}
+        for k, v in vals.items():
+            text = text.replace(k, v)
+        if "{counter}" in text:
+            c = counter if counter is not None else int(self.cfg.get("counter") or 0) + 1
+            text = text.replace("{counter}", f"{c:03d}")
+        return text
+
+    def make_filename(self, ext):
+        pattern = self.cfg.get("filename")
+        base = self._fill_tokens(pattern)
+        if "{counter}" in pattern:
+            self.cfg.set("counter", int(self.cfg.get("counter") or 0) + 1)
         folder = self.cfg.get("save_dir")
+        sub = self._fill_tokens(self.cfg.get("save_subfolder") or "")
+        if sub:
+            folder = os.path.join(folder, *[p for p in sub.replace("\\", "/").split("/") if p])
         os.makedirs(folder, exist_ok=True)
         n = 1
         path = os.path.join(folder, base.replace("{n}", "1") + "." + ext)
@@ -500,6 +573,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         t.status.connect(lambda m: self.statusBar().showMessage(m, 5000))
         t.state_changed.connect(lambda tab=t: self._tab_state(tab))
         t.tool_changed.connect(lambda n, tab=t: self._tool_changed(tab, n))
+        t.stamp_request.connect(self.add_stamp)
         t.selection_changed.connect(lambda tab=t: tab is self.cur() and self._sync_props_from_selection())
         t.color_picked.connect(self._color_picked)
         t.ocr_area.connect(self._ocr_area)
@@ -542,7 +616,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         has = t is not None
         for a in self.xform_actions:
             a.setEnabled(has)
-        for a in (self.a_saveproj, self.a_saveproj_as, self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img,
+        for a in (self.a_saveproj, self.a_saveproj_as, self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img, *self.a_send.values(),
                   self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
             a.setEnabled(has)
         for a in self.tool_actions.values():
@@ -777,6 +851,24 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             QApplication.clipboard().setImage(t.export_image())
             self.statusBar().showMessage("Image copied to the clipboard.", 3000)
 
+    def send_to(self, target):
+        t = self.cur()
+        if not t:
+            return
+        from . import sendto
+        self.statusBar().showMessage("Sending...", 2000)
+        ok, msg = sendto.send(target, t.export_image(), t.title_text)
+        if ok:
+            self.statusBar().showMessage("Sent to " + target.capitalize() + ".", 4000)
+        else:
+            QMessageBox.warning(self, "Send to", msg)
+
+    def combine_images(self):
+        from .combine import CombineDialog
+        d = CombineDialog(self)
+        if d.exec() and d.result_image is not None and not d.result_image.isNull():
+            self.new_tab(d.result_image, "Combined", None, True)
+
     def print_image(self):
         t = self.cur()
         if not t:
@@ -913,6 +1005,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             apply_theme(QApplication.instance(), self.cfg.get("theme"), self.cfg.get("accent"))
             self.retheme()
             self.restart_hotkeys()
+            editor.SNAP["on"] = bool(self.cfg.get("snap_shapes"))
             self.delay_box.setCurrentIndex(max(0, self.delay_box.findData(self.cfg.get("delay"))))
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).scene.sticky = self.cfg.get("sticky_tools")

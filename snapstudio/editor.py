@@ -2,7 +2,9 @@
 import math
 import os
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QRect
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QRect, QTimer
+
+SNAP = {"on": False}               # "Straighten drawn shapes" setting, set by the main window
 from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QBrush, QPainterPath)
 from PySide6.QtWidgets import (QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
                                QPushButton, QSpinBox, QVBoxLayout, QWidget, QApplication)
@@ -11,7 +13,7 @@ from . import imaging
 from .items import (AnnBase, BubbleItem, LineItem, PathItem, PolyItem, RectItem, SpotlightItem, TextItem, item_from_dict,
                     snap_angle, HANDLE_PX)
 
-RECT_TOOLS = ("rect", "ellipse", "highlight", "redact", "blur")
+RECT_TOOLS = ("rect", "ellipse", "highlight", "redact", "blur", "magnify")
 SPOT_TOOLS = ("spotlight", "spotlight_oval")
 HISTORY_LIMIT = 80
 
@@ -143,6 +145,11 @@ class EditorScene(QGraphicsScene):
         self._poly = None
         self._erasing = False
         self._erased = False
+        self._snapped = False
+        self._snap_timer = QTimer(self)
+        self._snap_timer.setSingleShot(True)
+        self._snap_timer.setInterval(650)
+        self._snap_timer.timeout.connect(self.snap_current)
         self._start = QPointF()
         self.crop_item: CropItem | None = None
         self.set_base(image)
@@ -448,8 +455,33 @@ class EditorScene(QGraphicsScene):
             it.p2 = snap_angle(self._start, p) if shift else QPointF(p)
             it.update()
         elif isinstance(it, PathItem):
-            it.add_point(p)
+            if not self._snapped:
+                it.add_point(p)
+                if SNAP["on"] and it.kind == "pen" and it.brush() == "pen":
+                    self._snap_timer.start()
         e.accept()
+
+    def snap_current(self):
+        """Hold still while drawing with the pen: the stroke is straightened to a line / rectangle / oval."""
+        it = self._creating
+        if not isinstance(it, PathItem) or self._snapped:
+            return None
+        from .shapesnap import recognize
+        r = recognize(it.pts)
+        if r is None:
+            return None
+        kind, pts = r
+        dense = []
+        for a, b in zip(pts, pts[1:]):
+            n = max(1, int(math.hypot(b.x() - a.x(), b.y() - a.y()) / 4))
+            dense += [QPointF(a.x() + (b.x() - a.x()) * i / n, a.y() + (b.y() - a.y()) * i / n) for i in range(n)]
+        dense.append(QPointF(pts[-1]))
+        it.prepareGeometryChange()
+        it.pts = dense
+        it._rebuild()
+        it.update()
+        self._snapped = True
+        return kind
 
     def mouseReleaseEvent(self, e):
         it = self._creating
@@ -466,6 +498,8 @@ class EditorScene(QGraphicsScene):
             super().mouseReleaseEvent(e)
             return
         self._creating = None
+        self._snap_timer.stop()
+        self._snapped = False
         if isinstance(it, CropItem):
             rect = it.rect
             self.removeItem(it)
@@ -490,7 +524,7 @@ class EditorScene(QGraphicsScene):
 TOOL_KEYS = {Qt.Key_V: "select", Qt.Key_P: "pen", Qt.Key_M: "marker", Qt.Key_L: "line", Qt.Key_A: "arrow",
              Qt.Key_R: "rect", Qt.Key_E: "ellipse", Qt.Key_T: "text", Qt.Key_N: "step", Qt.Key_H: "highlight",
              Qt.Key_B: "blur", Qt.Key_X: "redact", Qt.Key_C: "crop", Qt.Key_I: "picker", Qt.Key_O: "ocr", Qt.Key_U: "bubble",
-             Qt.Key_J: "curve", Qt.Key_G: "polygon", Qt.Key_S: "spotlight", Qt.Key_Z: "spotlight_oval", Qt.Key_Q: "eraser"}
+             Qt.Key_J: "curve", Qt.Key_G: "polygon", Qt.Key_S: "spotlight", Qt.Key_Z: "spotlight_oval", Qt.Key_Q: "eraser", Qt.Key_W: "magnify", Qt.Key_K: "stamp"}
 
 
 class CanvasView(QGraphicsView):
@@ -655,6 +689,7 @@ class EditorTab(QWidget):
     selection_changed = Signal()
     color_picked = Signal(QColor)
     ocr_area = Signal(QImage)
+    stamp_request = Signal()
 
     def __init__(self, image: QImage, title="Untitled", path: str | None = None, props: dict | None = None):
         super().__init__()
@@ -760,6 +795,9 @@ class EditorTab(QWidget):
 
     # ---- tools ----
     def set_tool(self, tool: str):
+        if tool == "stamp":
+            self.stamp_request.emit()
+            return
         if tool == "crop":
             self.start_crop()
             return

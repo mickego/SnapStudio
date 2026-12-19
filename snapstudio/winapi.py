@@ -139,6 +139,30 @@ def foreground_rect() -> tuple | None:
     return _window_rect(hwnd) if hwnd else None
 
 
+def foreground_info() -> tuple:
+    """(window title, program name without .exe) of the window in front - ('', '') when unknown."""
+    if not IS_WIN:
+        return ("", "")
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ("", "")
+        title = _text(user32.GetWindowTextW, hwnd)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = kernel32.OpenProcess(0x1000, False, pid.value)       # PROCESS_QUERY_LIMITED_INFORMATION
+        app = ""
+        if h:
+            buf = ctypes.create_unicode_buffer(520)
+            n = wintypes.DWORD(520)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                app = os.path.splitext(os.path.basename(buf.value))[0]
+            kernel32.CloseHandle(h)
+        return (title, app)
+    except Exception:
+        return ("", "")
+
+
 def force_foreground(hwnd: int):
     """Make our overlay take keyboard focus even though we were triggered by a global hotkey."""
     if not IS_WIN:

@@ -53,6 +53,24 @@ Drag objects on the timeline to move them, drag edges to resize. Set trim in/out
 ("tools", "Drawing tools and copying objects", """<h2>Drawing tools</h2>
 <h2>Resize, rotate and mirror</h2>
 <p>Select any object (pen stroke, text, line, shape ...) and a frame with handles appears. Drag a <b>corner</b> to resize (hold <b>Alt</b> to stretch freely), a <b>side handle</b> to stretch, and the <b>round handle on top</b> to rotate (hold <b>Shift</b> for 15° steps). Drag the object itself to move it. Under <b>Edit &gt; Object: rotate / mirror</b> you find 90° rotation, rotate by angle, mirror horizontally / vertically and reset. Blur and spotlight boxes cannot be rotated.</p>
+<h2>Capture an element (button, menu, panel)</h2>
+<p><b>Capture &gt; Element</b> (Ctrl+Alt+E): point at a button, menu item, text box or panel and it is outlined automatically - click to capture it, no need to drag a rectangle. Turn the <b>mouse wheel</b> (or Up/Down) to make the outline larger or smaller; the largest choice is the whole window. The detection works from the colours on the screen, so it also finds drop-down menus and web pages. On very busy or gradient backgrounds it may pick a slightly different size - use the wheel, or use Region instead.</p>
+<h2>Delay (timer)</h2>
+<p>Choose <b>Delay 1-10 s</b> in the toolbar. A countdown number appears in the corner of the screen (click it to cancel) - use the time to open a drop-down menu or hover something. The screen is captured when it reaches zero, and the countdown itself is not in the picture.</p>
+<h2>Pin to screen</h2>
+<p><b>Capture &gt; Capture and pin to screen</b> (Ctrl+Alt+P) or <b>Capture &gt; Pin this image to the screen</b> lets a picture float on top of all windows like a sticky note - good for comparing numbers or code. Drag it to move, <b>mouse wheel</b> to zoom, <b>Ctrl + wheel</b> for transparency, <b>double-click</b> or Esc to close. Right-click for Copy, Save, Open in the editor, Transparency and Size.</p>
+<h2>Mouse pointer, colour picker and ruler</h2>
+<p>In <b>Settings &gt; General</b> tick <b>Include the mouse pointer in screenshots</b> (not used for scrolling capture). <b>Capture &gt; Pick a colour from the screen</b> (Ctrl+Alt+C) shows a magnifier with a pixel grid: click copies the HEX code, Ctrl+click copies RGB. <b>Capture &gt; Screen ruler</b> (Ctrl+Alt+M): drag to measure width, height, length and angle in pixels - the size is copied to the clipboard.</p>
+<h2>File names and folders</h2>
+<p>In Settings the file name and the subfolder can use <b>{date} {time} {n} {counter} {title} {app} {YYYY} {MM} {DD} {hh} {mm} {ss}</b>. {title} and {app} are the window title and program that were in front when you captured. Example subfolder: <b>{YYYY}-{MM}/{app}</b>. Folders are created automatically.</p>
+<h2>Send to Word, PowerPoint, Excel, Outlook</h2>
+<p><b>File &gt; Send to</b> puts the picture into the open document, slide or sheet (or starts the program), or into a new e-mail as an attachment. Windows only, and the Office program must be installed.</p>
+<h2>Stamps, symbols and magnifier callout</h2>
+<p><b>Stamps (K)</b> opens a palette of check marks, arrows, emoji and numbers - click one and it is placed in the middle of the picture; move, scale and rotate it like any object. <b>Magnifier callout (W)</b>: drag a box around a small detail and an enlarged copy appears beside it, joined by lines. Select it to resize the box.</p>
+<h2>Shape straightening</h2>
+<p>Draw with the Pen and <b>hold still for a moment</b> at the end: a rough line, rectangle or oval turns into a perfect one (almost horizontal / vertical lines become exactly so). Turn it off in Settings &gt; General.</p>
+<h2>Combine images and PDF</h2>
+<p><b>File &gt; Combine images / PDF...</b>: add files, open tabs or the clipboard picture, set the order, then make one picture (stacked, side by side or grid, with spacing and background) or save a <b>PDF with one picture per page</b> (optionally fitted to A4). A single picture can be saved as PDF with Save as.</p>
 <h2>Brushes (pen and marker)</h2>
 <p>With the Pen (P) or Marker (M) tool, pick a <b>brush</b> in the property bar. Pen brushes: Pen, Felt-tip, <b>Pencil</b>, <b>Chalk</b>, <b>Crayon</b>, <b>Charcoal</b>, <b>Airbrush</b>, <b>Watercolour</b>, <b>Calligraphy</b>, <b>Neon glow</b>, Dashed and Dotted. Marker brushes: flat, round and textured highlighter. <b>Width</b> (1-200) sets the size; <b>Opacity</b> makes it more transparent. Select a stroke to change its brush, size or colour afterwards.</p>
 <ul><li><b>Curve (J)</b> and <b>Polygon (G):</b> click point after point, double-click or press Enter to finish (Esc cancels, Shift keeps angles).
@@ -146,6 +164,24 @@ hastighetssegment (t.ex. 15-20 s i 0,33x). Exportera till MP4, WebM eller GIF (l
 ("tools", "Ritverktyg och kopiera objekt", """<h2>Ritverktyg</h2>
 <h2>Ändra storlek, rotera och spegla</h2>
 <p>Markera valfritt objekt (penselstreck, text, linje, form ...) så visas en ram med handtag. Dra i ett <b>hörn</b> för att ändra storlek (håll <b>Alt</b> för fri sträckning), i ett <b>sidhandtag</b> för att sträcka, och i det <b>runda handtaget ovanför</b> för att rotera (håll <b>Shift</b> för 15°-steg). Dra i själva objektet för att flytta det. Under <b>Redigera &gt; Objekt: rotera / spegla</b> finns 90° rotation, rotera med vinkel, spegla horisontellt / vertikalt och återställ. Oskärpa och spotlight kan inte roteras.</p>
+<h2>Fånga ett element (knapp, meny, panel)</h2>
+<p><b>Fånga &gt; Element</b> (Ctrl+Alt+E): peka på en knapp, menypost, textruta eller panel så ramas den in automatiskt – klicka för att fånga den, ingen rektangel behöver dras. Vrid <b>mushjulet</b> (eller Upp/Ner) för att göra ramen större eller mindre; största valet är hela fönstret. Igenkänningen utgår från färgerna på skärmen, så den hittar även rullgardinsmenyer och webbsidor. På mycket brokiga bakgrunder eller toningar kan den välja en något annan storlek – använd då hjulet eller Region.</p>
+<h2>Fördröjning (timer)</h2>
+<p>Välj <b>Fördröjning 1–10 s</b> i verktygsfältet. En nedräkning visas i skärmhörnet (klicka på den för att avbryta) – använd tiden för att öppna en rullgardinsmeny eller hovra över något. Skärmen fångas när den når noll, och själva nedräkningen kommer inte med i bilden.</p>
+<h2>Fäst på skärmen</h2>
+<p><b>Fånga &gt; Fånga och fäst på skärmen</b> (Ctrl+Alt+P) eller <b>Fånga &gt; Fäst den här bilden på skärmen</b> låter en bild sväva ovanpå alla fönster som en lapp – bra för att jämföra siffror eller kod. Dra för att flytta, <b>mushjul</b> för att zooma, <b>Ctrl + hjul</b> för genomskinlighet, <b>dubbelklicka</b> eller Esc för att stänga. Högerklicka för Kopiera, Spara, Öppna i editorn, Genomskinlighet och Storlek.</p>
+<h2>Muspekare, färgväljare och linjal</h2>
+<p>Under <b>Inställningar &gt; Allmänt</b> kan du bocka i <b>Ta med muspekaren i skärmdumpar</b> (används inte vid rullande fångst). <b>Fånga &gt; Hämta färg från skärmen</b> (Ctrl+Alt+C) visar en lupp med pixelrutnät: klick kopierar HEX-koden, Ctrl+klick kopierar RGB. <b>Fånga &gt; Skärmlinjal</b> (Ctrl+Alt+M): dra för att mäta bredd, höjd, längd och vinkel i pixlar – måttet kopieras till urklipp.</p>
+<h2>Filnamn och mappar</h2>
+<p>I Inställningar kan filnamn och undermapp använda <b>{date} {time} {n} {counter} {title} {app} {YYYY} {MM} {DD} {hh} {mm} {ss}</b>. {title} och {app} är fönstrets titel och programmet som låg överst när du fångade. Exempel på undermapp: <b>{YYYY}-{MM}/{app}</b>. Mapparna skapas automatiskt.</p>
+<h2>Skicka till Word, PowerPoint, Excel, Outlook</h2>
+<p><b>Arkiv &gt; Skicka till</b> lägger bilden i det öppna dokumentet, bildspelet eller kalkylbladet (eller startar programmet), eller i ett nytt mejl som bilaga. Bara Windows, och Office-programmet måste vara installerat.</p>
+<h2>Stämplar, symboler och förstoringsruta</h2>
+<p><b>Stämplar (K)</b> öppnar en palett med bockar, pilar, emoji och siffror – klicka på en så läggs den mitt i bilden; flytta, skala och rotera som vilket objekt som helst. <b>Förstoringsruta (W)</b>: dra en ruta runt en liten detalj så visas en förstorad kopia bredvid, förbunden med linjer. Markera den för att ändra rutans storlek.</p>
+<h2>Räta ut former</h2>
+<p>Rita med Pennan och <b>håll still en stund</b> på slutet: en ojämn linje, rektangel eller oval blir perfekt (nästan vågräta/lodräta linjer blir exakt det). Stäng av i Inställningar &gt; Allmänt.</p>
+<h2>Kombinera bilder och PDF</h2>
+<p><b>Arkiv &gt; Kombinera bilder / PDF...</b>: lägg till filer, öppna flikar eller bilden i urklipp, ordna dem och skapa en bild (under varandra, bredvid varandra eller rutnät, med mellanrum och bakgrund) eller spara en <b>PDF med en bild per sida</b> (valfritt anpassad till A4). En enskild bild kan sparas som PDF via Spara som.</p>
 <h2>Penslar (penna och markör)</h2>
 <p>Med Penna (P) eller Markör (M) väljer du en <b>pensel</b> i egenskapsraden. Pennor: Penna, Tuschpenna, <b>Blyertspenna</b>, <b>Krita</b>, <b>Vaxkrita</b>, <b>Kol</b>, <b>Airbrush</b>, <b>Akvarell</b>, <b>Kalligrafi</b>, <b>Neonsken</b>, Streckad och Prickad. Markörer: plan, rund och texturerad överstrykare. <b>Bredd</b> (1-200) styr storleken och <b>Genomskinlighet</b> gör strecket svagare. Markera ett streck för att ändra pensel, storlek eller färg efteråt.</p>
 <ul><li><b>Kurva (J)</b> och <b>Polygon (G):</b> klicka punkt för punkt, dubbelklicka eller tryck Enter för att avsluta (Esc avbryter, Shift håller vinklar).

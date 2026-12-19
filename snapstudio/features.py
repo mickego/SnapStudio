@@ -19,7 +19,8 @@ from .widgets import RecordBar, Toast
 
 PURPOSES = {
     "region": ("region", "edit"), "quick_region": ("region", "quick"), "fullscreen": ("fullscreen", "edit"),
-    "active_window": ("active_window", "edit"), "window": ("window", "edit"), "freehand": ("freehand", "edit"),
+    "active_window": ("active_window", "edit"), "window": ("window", "edit"),
+    "element": ("element", "edit"), "colorpick": ("colorpick", "edit"), "ruler": ("ruler", "edit"), "pin": ("region", "pin"), "freehand": ("freehand", "edit"),
     "scroll": ("scroll", "edit"), "repeat": ("repeat", "edit"), "quick_repeat": ("repeat", "quick"),
     "fixed": ("fixed", "edit"), "ocr": ("region", "ocr"), "table": ("region", "table"),
     "list": ("region", "list"),
@@ -177,6 +178,19 @@ class FeaturesMixin:
             self.start_capture(*PURPOSES[name])
 
     # ------------------------------------------------------------------ captured image handling
+    def pin_image(self, img: QImage, title: str = ""):
+        from .pin import PinWindow
+        w = PinWindow(img, title)
+        w.edit_requested.connect(lambda im: (self._open_capture_tab(im, "Pinned", None, None), self.show_front()))
+        w.show()
+        w.raise_()
+        self._notify("Pinned to the screen", "Drag it, scroll to zoom, Ctrl+scroll for transparency, double-click to close.")
+
+    def pin_current(self):
+        t = self.cur()
+        if t:
+            self.pin_image(t.export_image(), getattr(t, "title_text", ""))
+
     def handle_capture(self, img: QImage, purpose: str, desc: str):
         if img is None or img.isNull():
             return
@@ -185,6 +199,9 @@ class FeaturesMixin:
             return
         if purpose in ("table", "list"):
             self._table_flow(img, purpose)
+            return
+        if purpose == "pin":
+            self.pin_image(img, desc)
             return
         img = effects.apply_auto(img, self.cfg)
         entry = self._history_add(img, desc)

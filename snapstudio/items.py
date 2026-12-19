@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QGraphicsDropShadowEffect, QGraphicsItem, QGraphi
 
 HANDLE_PX = 9.0       # on-screen handle size
 MARGIN = 40.0         # generous bounding-rect margin so handles never clip
-RECT_KINDS = ("rect", "ellipse", "highlight", "redact", "blur", "step")
+RECT_KINDS = ("rect", "ellipse", "highlight", "redact", "blur", "step", "magnify")
 
 CURSORS = {"tl": Qt.SizeFDiagCursor, "br": Qt.SizeFDiagCursor, "tr": Qt.SizeBDiagCursor,
            "bl": Qt.SizeBDiagCursor, "t": Qt.SizeVerCursor, "b": Qt.SizeVerCursor,
@@ -115,7 +115,54 @@ class RectItem(AnnBase):
                 "b": QPointF(c.x(), r.bottom()), "bl": r.bottomLeft(), "l": QPointF(r.left(), c.y())}
 
     def boundingRect(self) -> QRectF:
-        return self.rect.adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
+        r = self.rect.adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
+        if self.kind == "magnify":
+            r = r.united(self.lens_rect().adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN))
+        return r
+
+    def lens_rect(self) -> QRectF:
+        """Where the enlarged copy is drawn: beside the marked area, on the side that has room inside the picture."""
+        z = float(self.props.get("zoom", 2.5))
+        r = self.rect.normalized()
+        w, h = max(8.0, r.width() * z), max(8.0, r.height() * z)
+        gap = 24.0
+        img = getattr(self.scene(), "base_image", None) if self.scene() else None
+        W = img.width() if img is not None else 1e9
+        H = img.height() if img is not None else 1e9
+        cands = [QRectF(r.right() + gap, r.top(), w, h), QRectF(r.left() - gap - w, r.top(), w, h),
+                 QRectF(r.left(), r.bottom() + gap, w, h), QRectF(r.left(), r.top() - gap - h, w, h)]
+        for c in cands:
+            if c.left() >= 0 and c.top() >= 0 and c.right() <= W and c.bottom() <= H:
+                return c
+        c = cands[0]
+        return c.translated(min(0, W - c.right()), min(0, H - c.bottom()))
+
+    def _paint_magnify(self, p: QPainter):
+        sc = self.scene()
+        img: QImage = getattr(sc, "base_image", None)
+        r = self.rect.normalized()
+        color = qcolor(self.props.get("color", "#e53935"))
+        w = self.props.get("width", 4)
+        lens = self.lens_rect()
+        p.setPen(QPen(color, max(1, w * 0.6), Qt.DashLine)); p.setBrush(Qt.NoBrush)
+        if lens.left() >= r.right():
+            p.drawLine(r.topRight(), lens.topLeft()); p.drawLine(r.bottomRight(), lens.bottomLeft())
+        elif lens.right() <= r.left():
+            p.drawLine(r.topLeft(), lens.topRight()); p.drawLine(r.bottomLeft(), lens.bottomRight())
+        elif lens.top() >= r.bottom():
+            p.drawLine(r.bottomLeft(), lens.topLeft()); p.drawLine(r.bottomRight(), lens.topRight())
+        else:
+            p.drawLine(r.topLeft(), lens.bottomLeft()); p.drawLine(r.topRight(), lens.bottomRight())
+        if img is not None:
+            src = r.toAlignedRect().intersected(img.rect())
+            if not src.isEmpty():
+                p.save()
+                p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                p.drawImage(lens, img, QRectF(src))
+                p.restore()
+        p.setPen(QPen(color, w)); p.setBrush(Qt.NoBrush)
+        p.drawRect(lens)
+        p.drawRect(r)
 
     def _outline_only(self) -> bool:
         return self.kind in ("rect", "ellipse") and not self.props.get("fill_on")
@@ -126,6 +173,8 @@ class RectItem(AnnBase):
             path.addEllipse(self.rect)
         else:
             path.addRect(self.rect)
+        if self.kind == "magnify":
+            path.addRect(self.lens_rect())
         if self._outline_only():
             st = QPainterPathStroker()
             st.setWidth(max(self.props.get("width", 4), 12))
@@ -165,6 +214,8 @@ class RectItem(AnnBase):
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         elif k == "redact":
             p.fillRect(r, qcolor(self.props.get("color", "#000000")))
+        elif k == "magnify":
+            self._paint_magnify(p)
         elif k == "blur":
             self._paint_blur(p)
         elif k == "step":

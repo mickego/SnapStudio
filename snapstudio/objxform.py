@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QGraphicsItem, QInputDialog
 from .i18n import tr
 from .items import ANN_TYPES, LineItem, PathItem, PolyItem, RectItem, TextItem
 
-NO_XFORM_KINDS = ("blur", "spotlight")           # these depend on the picture underneath, so they stay upright
+NO_XFORM_KINDS = ("blur", "spotlight", "magnify")           # these depend on the picture underneath, so they stay upright
 HANDLE = 10.0
 
 

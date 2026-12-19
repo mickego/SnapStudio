@@ -54,6 +54,10 @@ def _draw(kind: str, p: QPainter, c: str):
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         p.setBrush(Qt.NoBrush); p.setPen(_pen(c, 1.8))
         (p.drawEllipse if kind == "spotlight_oval" else p.drawRect)(R(10, 10, 12, 12))
+    elif kind == "magnify":
+        p.setBrush(Qt.NoBrush); p.drawRect(R(3, 17, 9, 9)); p.drawRect(R(15, 4, 14, 14)); p.drawLine(12, 17, 15, 14)
+    elif kind == "stamp":
+        p.drawEllipse(R(5, 5, 22, 22)); p.drawArc(R(10, 11, 12, 11), 200 * 16, 140 * 16); p.drawPoint(12, 12); p.drawPoint(20, 12)
     elif kind == "eraser":
         p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(5, 20), QPointF(17, 6), QPointF(27, 14), QPointF(17, 26), QPointF(11, 26)]))
         p.setBrush(Qt.NoBrush); p.drawLine(12, 13, 22, 21)
@@ -101,6 +105,16 @@ def _draw(kind: str, p: QPainter, c: str):
         p.setPen(_pen(c)); p.drawLine(16, 12, 16, 20); p.drawLine(12, 16, 20, 16)
     elif kind == "window":
         p.drawRect(R(5, 6, 22, 20)); p.drawLine(5, 12, 27, 12)
+    elif kind == "element":
+        pen = _pen(c); pen.setStyle(Qt.DashLine); p.setPen(pen); p.drawRect(R(4, 5, 24, 22))
+        p.setPen(_pen(c)); p.drawRect(R(9, 11, 14, 8)); p.drawLine(16, 22, 20, 26); p.drawLine(16, 22, 16, 27)
+    elif kind == "colorpick":
+        p.drawEllipse(R(4, 4, 14, 14)); p.drawLine(15, 15, 27, 27); p.setBrush(QColor(c)); p.drawEllipse(R(9, 9, 4, 4))
+    elif kind == "ruler":
+        p.drawRect(R(3, 11, 26, 10))
+        for x in (8, 13, 18, 23): p.drawLine(x, 11, x, 16)
+    elif kind == "pin":
+        p.drawRect(R(6, 6, 20, 17)); p.setBrush(QColor(c)); p.drawEllipse(R(13, 3, 6, 6)); p.drawLine(16, 23, 16, 29)
     elif kind == "fullscreen":
         p.drawRect(R(4, 6, 24, 16)); p.drawLine(16, 22, 16, 27); p.drawLine(10, 27, 22, 27)
     elif kind == "active":
