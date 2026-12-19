@@ -534,6 +534,12 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.playing = False
         self._play = None
         self._play_t0 = None
+        self._audio_started = False
+        self.apreview = None
+        if self.info.has_audio:
+            from .vidaudio import AudioPreview
+            ap = AudioPreview(self.path)
+            self.apreview = ap if ap.ok else None
         self._pend = None
         self._play_start = 0.0
         self._exporting = False
@@ -607,6 +613,11 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.b_autozoom = QPushButton("Auto-zoom...")
         self.b_autozoom.setToolTip("Create zoom areas automatically from the clicks and pointer movements saved with a recording")
         self.b_autozoom.clicked.connect(self.auto_zoom)
+        self.chk_sound = QCheckBox("Sound")
+        self.chk_sound.setChecked(True)
+        self.chk_sound.setToolTip("Play the film's sound while previewing")
+        self.chk_sound.setVisible(bool(self.info.has_audio))
+        self.chk_sound.toggled.connect(lambda on: self.apreview and self.apreview.set_enabled(on))
         self.chk_zoom = QCheckBox("Preview zoom")
         self.chk_zoom.setChecked(True)
         self.chk_zoom.setToolTip("Let the editor view follow the zoom while you play or scrub")
@@ -624,7 +635,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                   self.lbl_trim):
             h.addWidget(x)
         h.addStretch(1)
-        h.addWidget(self.b_hide); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_parts); h.addWidget(self.b_export)
+        h.addWidget(self.b_hide); h.addWidget(self.chk_sound); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_parts); h.addWidget(self.b_export)
         return w
 
     def _build_timing_panel(self) -> QWidget:
@@ -695,6 +706,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self._play_start = self.t
         self._play_t0 = None
         self._pend = None
+        self._audio_started = False
         self.playing = True
         self.b_play.setIcon(icon("pause")); self.b_play.setProperty("ik", "pause")
         self._play_timer.start()
@@ -704,6 +716,8 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             return
         self.playing = False
         self._play_timer.stop()
+        if self.apreview:
+            self.apreview.stop()
         if self._play:
             self._play.stop()
             self._play = None
@@ -727,6 +741,9 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             if self._next_pending(pl) is None:
                 return
             self._play_t0 = time.monotonic()
+            if self.apreview and not self._audio_started:
+                self._audio_started = True
+                self.apreview.play(self._play_start)
         target = int((time.monotonic() - self._play_t0) * self.info.fps)
         frame = None
         ended = False
@@ -743,6 +760,8 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         if frame is not None:
             i, buf = frame
             self.t = min(self._play_start + i / self.info.fps, self.trim_out)
+            if self.apreview and i % 15 == 0:
+                self.apreview.sync(self.t)
             self.scene.set_frame(ve.image_from_buf(buf, self.info.w, self.info.h))
             self.scene.apply_time(self.t, self.info.duration)
             self._update_labels()
@@ -1059,6 +1078,8 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
     # ---- lifecycle
     def shutdown(self):
         self.pause()
+        if self.apreview:
+            self.apreview.close()
         self.seeker.stop()
 
     def closeEvent(self, e):
