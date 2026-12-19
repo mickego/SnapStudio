@@ -87,11 +87,36 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     dev = recaudio.list_devices()
     f.addRow(QLabel("<b>Sound (MP4 only)</b>"))
     f.addRow(b.check("record.audio_sys", "Record system sound (what you hear)"))
-    f.addRow("  Speaker / output:", b.combo("record.sys_device", [("", "Default")] + [(n, n) for n in dev["speakers"]]))
+    f.addRow("  Speaker / output:", b.combo("record.sys_device", [("", "Default"), ("*all*", "All outputs (use this if you get no sound)")]
+                                     + [(n, n) for n in dev["speakers"]]))
     f.addRow(b.check("record.audio_mic", "Record microphone"))
     f.addRow("  Microphone:", b.combo("record.mic_device", [("", "Default")] + [(n, n) for n in dev["mics"]]))
     if not recaudio.available():
         f.addRow(QLabel("Sound needs the optional package 'soundcard':  pip install soundcard"))
+    else:
+        from PySide6.QtWidgets import QPushButton
+        bt = QPushButton("Test sound (3 s) - play something now")
+        bt.setToolTip("Listens to every output and microphone for 3 seconds and shows which one picked up sound")
+
+        def run_test():
+            from PySide6.QtCore import QEventLoop, QTimer
+            from PySide6.QtWidgets import QApplication, QMessageBox
+            bt.setEnabled(False); bt.setText("Listening...")
+            QApplication.processEvents()
+
+            def wait(s):
+                lp = QEventLoop(); QTimer.singleShot(int(s * 1000), lp.quit); lp.exec()
+            try:
+                res = recaudio.test_devices(3.0, wait)
+            finally:
+                bt.setEnabled(True); bt.setText("Test sound (3 s) - play something now")
+            lines = []
+            for lab, pk, err in res:
+                state = "ERROR: " + err if err else ("SOUND  (level %.0f%%)" % (pk * 100) if pk > 1e-3 else "silent")
+                lines.append(f"{lab}\n      {state}")
+            QMessageBox.information(w, "Test sound", "\n".join(lines) or "No sound devices found.")
+        bt.clicked.connect(run_test)
+        f.addRow(bt)
     f.addRow(QLabel("<b>Show in the recording</b>"))
     f.addRow(b.check("record.cursor", "Mouse pointer"))
     f.addRow(b.check("record.clicks", "Mouse clicks (yellow = left, blue = right)"))

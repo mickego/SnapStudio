@@ -629,5 +629,10 @@
  "Fade in from black": "Tona in från svart",
  "What the viewer sees where a cut-out part has been removed": "Vad tittaren ser där en bortklippt del har tagits bort",
  "How should the film be divided?": "Hur ska filmen delas?",
- "Folder for the parts": "Mapp för delarna"
+ "Folder for the parts": "Mapp för delarna",
+ "All outputs (use this if you get no sound)": "Alla utgångar (använd om du inte får ljud)",
+ "Test sound (3 s) - play something now": "Testa ljud (3 s) - spela något nu",
+ "Listening...": "Lyssnar...",
+ "Test sound": "Testa ljud",
+ "Listens to every output and microphone for 3 seconds and shows which one picked up sound": "Lyssnar på alla utgångar och mikrofoner i 3 sekunder och visar vilken som fick in ljud"
 }

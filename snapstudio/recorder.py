@@ -94,7 +94,7 @@ class Recorder(QObject):
             else:
                 base = self.path + ".audio"
                 if o.get("audio_sys"):
-                    self.sources.append(recaudio.system_source(base + "_sys.wav", self.t0, o.get("sys_device", "")))
+                    self.sources.extend(recaudio.system_sources(base, self.t0, o.get("sys_device", "")))
                 if o.get("audio_mic"):
                     self.sources.append(recaudio.mic_source(base + "_mic.wav", self.t0, o.get("mic_device", "")))
                 for src in self.sources:

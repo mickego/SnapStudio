@@ -156,13 +156,48 @@ def mic_source(path: str, t0: float, device: str = "") -> AudioSource:
     return AudioSource(path, op, t0)
 
 
+ALL = "*all*"          # device value: listen to every output at once (silent ones simply add nothing)
+
+
 def system_source(path: str, t0: float, device: str = "") -> AudioSource:
     def op():
         import soundcard as sc
         spk = sc.get_speaker(device) if device else sc.default_speaker()
-        loop = sc.get_microphone(spk.name, include_loopback=True)
+        try:
+            loop = sc.get_microphone(spk.id, include_loopback=True)
+        except Exception:
+            loop = sc.get_microphone(spk.name, include_loopback=True)
         return loop.recorder(samplerate=SR, channels=CH)
     return AudioSource(path, op, t0)
+
+
+def system_sources(base: str, t0: float, device: str = "") -> list:
+    """One source for the chosen output, or one per output when device == ALL."""
+    if device != ALL:
+        return [system_source(base + "_sys.wav", t0, device)]
+    names = list_devices()["speakers"] or [""]
+    return [system_source(f"{base}_sys{i}.wav", t0, n) for i, n in enumerate(names)]
+
+
+def test_devices(seconds: float = 3.0, wait=time.sleep) -> list:
+    """Listens to every output (loopback) and microphone for a few seconds. Returns [(label, peak, error)]."""
+    import tempfile
+    d = list_devices()
+    tmp = tempfile.mkdtemp(prefix="snaptest")
+    t0 = time.time()
+    srcs = []
+    for i, n in enumerate(d["speakers"]):
+        srcs.append((f"Output: {n}", system_source(os.path.join(tmp, f"s{i}.wav"), t0, n)))
+    for i, n in enumerate(d["mics"]):
+        srcs.append((f"Microphone: {n}", mic_source(os.path.join(tmp, f"m{i}.wav"), t0, n)))
+    for _, s in srcs:
+        s.start()
+    wait(seconds)
+    out = []
+    for lab, s in srcs:
+        s.finish(seconds)
+        out.append((lab, s.peak, s.error))
+    return out
 
 
 def mux(ffmpeg: str, video: str, audios: list, out: str, video_t0: float = 0.0) -> tuple:
