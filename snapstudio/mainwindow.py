@@ -688,7 +688,18 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             QTimer.singleShot(0, self.show_front)
 
     def _on_captured(self, img: QImage, purpose: str, desc: str):
-        self.handle_capture(img, purpose, desc)
+        try:
+            self.handle_capture(img, purpose, desc)
+        except Exception as e:  # noqa - an error in a slot would otherwise vanish silently in the exe
+            import traceback
+            try:
+                base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "SnapStudio")
+                os.makedirs(base, exist_ok=True)
+                with open(os.path.join(base, "capture.log"), "a", encoding="utf-8") as f:
+                    f.write(f"{datetime.datetime.now()} purpose={purpose}\n{traceback.format_exc()}\n")
+            except Exception:
+                pass
+            QMessageBox.warning(self, "SnapStudio", f"Could not finish the capture ({purpose}):\n{e}\n\nDetails: %APPDATA%\\SnapStudio\\capture.log")
 
     # ------------------------------------------------------------------ OCR
     def _ocr_flow(self, img: QImage):

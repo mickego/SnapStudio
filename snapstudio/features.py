@@ -184,6 +184,7 @@ class FeaturesMixin:
         w.edit_requested.connect(lambda im: (self._open_capture_tab(im, "Pinned", None, None), self.show_front()))
         w.show()
         w.raise_()
+        w.activateWindow()
         self._notify("Pinned to the screen", "Drag it, scroll to zoom, Ctrl+scroll for transparency, double-click to close.")
 
     def pin_current(self):
