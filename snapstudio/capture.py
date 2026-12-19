@@ -348,6 +348,11 @@ class SelectionOverlay(QWidget):
                 self.state = "move"
                 self._grab_off = pos - self.sel().topLeft()
                 return
+        if self.state == "click2":                 # second click of a click-click selection
+            self.p1 = pos
+            self.state = "drag"
+            self.update()
+            return
         self.state = "drag"
         self.p0 = self.p1 = pos
         self.update()
@@ -361,7 +366,7 @@ class SelectionOverlay(QWidget):
         elif self.mode == "freehand":
             if self.state == "drag":
                 self.lasso.append(QPointF(pos))
-        elif self.state == "drag":
+        elif self.state in ("drag", "click2"):
             self.p1 = pos
         elif self.state == "resize":
             r = self.sel()
@@ -403,7 +408,8 @@ class SelectionOverlay(QWidget):
         if self.state in ("drag", "resize", "move"):
             r = self.sel()
             if r.width() < 3 or r.height() < 3:
-                self.state = "idle"
+                # a plain click: let the user click the opposite corner instead of dragging
+                self.state = "click2" if (self.state == "drag" and self.mode == "region") else "idle"
             elif self.adjust:
                 self.state = "adjust"
             else:
