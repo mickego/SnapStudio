@@ -14,11 +14,43 @@ SR = 48000
 CH = 2
 
 
+def _patch_numpy():
+    """soundcard <= 0.4.3 calls numpy.fromstring in binary mode, which numpy 2 removed -> every read fails."""
+    try:
+        np.fromstring(b"\x00\x00\x00\x00", dtype=np.float32)
+        return
+    except Exception:
+        pass
+    orig = np.fromstring
+
+    def fromstring(s, dtype=float, count=-1, sep="", **kw):
+        if sep == "" and isinstance(s, (bytes, bytearray, memoryview)):
+            return np.frombuffer(s, dtype=dtype, count=count).copy()
+        return orig(s, dtype=dtype, count=count, sep=sep, **kw)
+    np.fromstring = fromstring
+
+
+def log(text: str):
+    """Small diagnostic file (%APPDATA%\\SnapStudio\\audio.log) so a silent recording can be explained."""
+    try:
+        base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "SnapStudio")
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, "audio.log")
+        if os.path.exists(path) and os.path.getsize(path) > 200_000:
+            os.remove(path)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+    except Exception:
+        pass
+
+
 def available() -> bool:
     try:
+        _patch_numpy()
         import soundcard  # noqa: F401
         return True
-    except Exception:
+    except Exception as e:
+        log(f"soundcard import failed: {e!r}")
         return False
 
 
@@ -45,13 +77,20 @@ class AudioSource(threading.Thread):
         self.error = ""
         self.first_t = None          # wall time of the first sample (relative to t0)
         self.written = 0
+        self.peak = 0.0
 
     def run(self):
+        com = False
         try:
             if os.name == "nt":                       # keep the reader ahead of the video capture on a busy PC
                 import ctypes
                 k = ctypes.windll.kernel32
                 k.SetThreadPriority(k.GetCurrentThread(), 2)
+                try:                                  # WASAPI needs COM in every thread that uses it
+                    com = ctypes.windll.ole32.CoInitializeEx(None, 0) in (0, 1)
+                except Exception:
+                    com = False
+            _patch_numpy()
             rec_cm = self.open_recorder()
             with rec_cm as rec:
                 n = SR // 4
@@ -75,14 +114,26 @@ class AudioSource(threading.Thread):
                         got += gap
                     self.chunks.append(data)
                     got += len(data)
+                    self.peak = max(self.peak, float(np.abs(data).max()) if len(data) else 0.0)
         except Exception as e:  # noqa
-            self.error = str(e)
+            self.error = f"{type(e).__name__}: {e}"
+            log(f"{os.path.basename(self.path)}: recording failed: {self.error}")
+        finally:
+            if com:
+                try:
+                    import ctypes
+                    ctypes.windll.ole32.CoUninitialize()
+                except Exception:
+                    pass
 
     def finish(self, total_seconds: float) -> str:
         """Stops the thread (never hangs) and writes the WAV. Returns the path or ''."""
         self.stop_flag.set()
         self.join(1.5)
+        log(f"{os.path.basename(self.path)}: {len(self.chunks)} chunks, peak {self.peak:.4f}, error '{self.error}'")
         if not self.chunks:
+            if not self.error:
+                self.error = "no audio data was delivered by the device"
             return ""
         data = np.concatenate(list(self.chunks), axis=0)
         want = int((total_seconds - (self.first_t or 0.0)) * SR)

@@ -89,7 +89,8 @@ class Recorder(QObject):
             self.tracker.start()
         if self.fmt == "mp4" and (o.get("audio_mic") or o.get("audio_sys")):
             if not recaudio.available():
-                self.audio_note = "Sound needs the 'soundcard' package (pip install soundcard) - recorded without sound."
+                self.audio_note = ("The sound module could not be loaded - recorded without sound. "
+                                   "Details: %APPDATA%\\SnapStudio\\audio.log")
             else:
                 base = self.path + ".audio"
                 if o.get("audio_sys"):
@@ -224,6 +225,8 @@ class Recorder(QObject):
             good, text = recaudio.mux(ffmpeg_exe(), self.video_path, wavs, self.path)
             if good:
                 msg += " With sound."
+                if all(s.peak < 1e-4 for s in self.sources if s.chunks):
+                    msg += " (Only silence was picked up - check the sound device and Windows' microphone privacy setting.)"
             else:
                 errs.append(text)
                 os.replace(self.video_path, self.path)
