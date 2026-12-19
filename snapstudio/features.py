@@ -75,6 +75,8 @@ class FeaturesMixin:
         self.a_rec_gif = A("Record region as GIF", lambda: self.toggle_record("gif"))
         self.a_rec_mp4 = A("Record region as MP4", lambda: self.toggle_record("mp4"))
         self.a_rec_stop = A("Stop recording", lambda: self.recorder and self.recorder.stop())
+        self.a_rec_pause = A("Pause / resume recording", lambda: self.recorder and self.recorder.toggle_pause(),
+                             tip="Pause the recording and carry on later with the same recording area; the pause is not in the video")
         self.a_series = A("Start / stop automatic series...", self.toggle_series)
         self.a_mask = A("Auto-mask sensitive text...", lambda: self.run_mask())
         self.a_translate = A("Translate text in image (overlay)...", self.translate_image)
@@ -92,7 +94,7 @@ class FeaturesMixin:
         self.saved_menu.aboutToShow.connect(lambda: self._fill_saved(self.saved_menu))
         m.addAction(self.a_regions)
         m.addSeparator()
-        m.addActions([self.a_rec_gif, self.a_rec_mp4, self.a_rec_stop, self.a_series])
+        m.addActions([self.a_rec_gif, self.a_rec_mp4, self.a_rec_pause, self.a_rec_stop, self.a_series])
         m = self._menu("Image")
         m.addSeparator()
         m.addActions([self.a_mask, self.a_translate, self.a_effects])
@@ -169,6 +171,9 @@ class FeaturesMixin:
     def dispatch_hotkey(self, name):
         if name == "record":
             self.toggle_record()
+        elif name == "record_pause":
+            if self.recorder is not None and self.recorder.active:
+                self.recorder.toggle_pause()
         elif name == "series":
             self.toggle_series()
         elif name.startswith("saved:"):
@@ -407,6 +412,8 @@ class FeaturesMixin:
         if geo is not None:
             self._rec_bar = RecordBar(lrect, geo)
             self._rec_bar.stop_clicked.connect(rec.stop)
+            self._rec_bar.pause_clicked.connect(rec.toggle_pause)
+            rec.paused_changed.connect(self._rec_bar.set_paused)
             rec.stopping.connect(self._rec_bar.set_saving)
             if self._rec_bar.visible_ok:
                 self._rec_bar.show()

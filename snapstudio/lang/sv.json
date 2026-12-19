@@ -708,5 +708,12 @@
  "Add at least one picture first.": "Lägg till minst en bild först.",
  "Saved: ": "Sparat: ",
  "Clipboard": "Urklipp",
- "Subfolder (optional):": "Undermapp (valfritt):"
+ "Subfolder (optional):": "Undermapp (valfritt):",
+ "⏸ Pause": "⏸ Paus",
+ "▶ Resume": "▶ Fortsätt",
+ "⏸ PAUSED": "⏸ PAUSAD",
+ "● REC": "● REC",
+ "Pause / resume recording": "Pausa / fortsätt inspelning",
+ "Pause / resume the recording": "Pausa / fortsätt inspelningen",
+ "Pause the recording and carry on later with the same recording area; the pause is not in the video": "Pausa inspelningen och fortsätt senare på samma inspelningsyta; pausen kommer inte med i videon"
 }

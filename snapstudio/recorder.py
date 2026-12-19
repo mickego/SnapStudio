@@ -41,6 +41,7 @@ class _GifEncoder(QThread):
 
 class Recorder(QObject):
     tick = Signal(float)
+    paused_changed = Signal(bool)  # True = paused
     stopping = Signal()            # recording stopped, the file is being finished
     finished = Signal(str, str)    # path or "", message
 
@@ -64,6 +65,10 @@ class Recorder(QObject):
         self.t0 = 0.0
         self.proc = None
         self.active = False
+        self.paused = False
+        self._pause_start = 0.0
+        self._paused_total = 0.0
+        self._written = 0
         self._enc = None
 
     def start(self):
@@ -75,7 +80,7 @@ class Recorder(QObject):
             w, h = self.rect.width(), self.rect.height()
             if self.opts.get("audio_mic") or self.opts.get("audio_sys"):
                 self.video_path = self.path + ".video.mp4"
-            cmd = [exe, "-y", "-loglevel", "error", "-use_wallclock_as_timestamps", "1", "-f", "rawvideo",
+            cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-framerate", str(self.fps),
                    "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i", "-", "-vf", f"fps={self.fps}", "-c:v", "libx264",
                    "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", self.video_path]
             flags = 0x08000000 if os.name == "nt" else 0
@@ -107,7 +112,7 @@ class Recorder(QObject):
     def _grab(self):
         if not self.active:
             return
-        t = time.time() - self.t0
+        t = time.time() - self.t0 - self._paused_total
         try:
             img = grab_rect_fast(self.rect)
             if self.tracker is not None:
@@ -116,7 +121,13 @@ class Recorder(QObject):
             if self.fmt == "mp4":
                 if img.size() != self.rect.size():
                     img = img.scaled(self.rect.size())
-                self.proc.stdin.write(imaging.qimage_to_np(img).tobytes())
+                # constant frame rate: the picture is repeated as often as the elapsed (un-paused) time requires
+                due = min(self.fps * 30, int(round(t * self.fps)) + 1 - self._written)
+                if due > 0:
+                    raw = imaging.qimage_to_np(img).tobytes()
+                    for _ in range(due):
+                        self.proc.stdin.write(raw)
+                    self._written += due
             else:
                 im = imaging.qimage_to_pil(img).convert("RGB")
                 if im.width > self.gif_width:
@@ -130,12 +141,52 @@ class Recorder(QObject):
         if self.max_seconds and t >= self.max_seconds:
             self.stop("Time limit reached.")
 
+    def pause(self):
+        """Stops recording picture, sound and input log until resume(). The time in between is not in the video."""
+        if not self.active or self.paused:
+            return
+        self.paused = True
+        self._pause_start = time.time()
+        self.timer.stop()
+        for s in self.sources:
+            s.pause()
+        self.paused_changed.emit(True)
+
+    def resume(self):
+        if not self.active or not self.paused:
+            return
+        gap = time.time() - self._pause_start
+        self._paused_total += gap
+        if self.tracker is not None:
+            self.tracker.t0 += gap
+        for s in self.sources:
+            s.resume()
+        self.paused = False
+        self.timer.start()
+        self.paused_changed.emit(False)
+        self._grab()
+
+    def resume_accounting(self):
+        """Stop while paused: the pause counts as cut time and the sound sources are released."""
+        self._paused_total += time.time() - self._pause_start
+        for s in self.sources:
+            s.resume()
+        self.paused = False
+
+    def toggle_pause(self):
+        if self.paused:
+            self.resume()
+        else:
+            self.pause()
+
     def stop(self, msg="Recording stopped."):
         if not self.active:
             return
+        if self.paused:
+            self.resume_accounting()
         self.active = False
         self.timer.stop()
-        total = time.time() - self.t0
+        total = time.time() - self.t0 - self._paused_total
         try:
             if self.tracker is not None:
                 self.tracker.stop()

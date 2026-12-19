@@ -81,6 +81,7 @@ Drag the small squares afterwards to reshape. Polygons can be filled.</li>
 <p>Select objects, press <b>Ctrl+Shift+C</b>, go to another image or video tab and press <b>Ctrl+Shift+V</b>.
 Works between images and videos (timing is kept video to video).</p>"""),
 ("record", "Screen recording with sound", """<h2>Recording</h2>
+<p><b>Pause:</b> click <b>⏸ Pause</b> on the recording bar (or press Ctrl+Shift+F10) to skip a stretch where nothing interesting happens. Click <b>▶ Resume</b> and recording continues in the same area; the pause is cut out of the picture and the sound, so there is no gap in the video.</p>
 <p>Capture &gt; Record region as MP4 (or the record hotkey). In <b>Settings &gt; Recording</b> you can switch on:</p>
 <ul><li><b>System sound</b> (what you hear) and/or <b>microphone</b> - needs the optional package <code>soundcard</code> (<code>pip install soundcard</code>).</li>
 <li><b>Mouse pointer</b> and <b>click rings</b> (yellow = left, blue = right).</li>
@@ -192,6 +193,7 @@ Dra i de små rutorna efteråt för att forma om. Polygoner kan fyllas.</li>
 <p>Markera objekt, tryck <b>Ctrl+Shift+C</b>, gå till en annan bild- eller videoflik och tryck <b>Ctrl+Shift+V</b>.
 Fungerar mellan bilder och videor (tider behålls från video till video).</p>"""),
 ("record", "Skärminspelning med ljud", """<h2>Inspelning</h2>
+<p><b>Paus:</b> klicka på <b>⏸ Paus</b> i inspelningsfältet (eller tryck Ctrl+Shift+F10) för att hoppa över en stund där inget intressant händer. Klicka <b>▶ Fortsätt</b> så fortsätter inspelningen på samma yta; pausen klipps bort ur både bild och ljud, så videon får inget hack.</p>
 <p>Fånga &gt; Spela in område som MP4 (eller inspelningstangenten). Under <b>Inställningar &gt; Inspelning</b> kan du slå på:</p>
 <ul><li><b>Systemljud</b> (det du hör) och/eller <b>mikrofon</b> - kräver det valfria paketet <code>soundcard</code> (<code>pip install soundcard</code>).</li>
 <li><b>Muspekare</b> och <b>klickringar</b> (gul = vänster, blå = höger).</li>

@@ -78,6 +78,18 @@ class AudioSource(threading.Thread):
         self.first_t = None          # wall time of the first sample (relative to t0)
         self.written = 0
         self.peak = 0.0
+        self.paused = False
+        self.pause_acc = 0.0          # seconds of pause so far (cut out of the sound)
+        self._pause_t = 0.0
+
+    def pause(self):
+        self._pause_t = time.time()
+        self.paused = True
+
+    def resume(self):
+        if self.paused:
+            self.pause_acc += time.time() - self._pause_t
+            self.paused = False
 
     def run(self):
         com = False
@@ -97,7 +109,9 @@ class AudioSource(threading.Thread):
                 got = 0
                 while not self.stop_flag.is_set():
                     data = rec.record(numframes=n)
-                    now = time.time() - self.t0
+                    if self.paused:                   # keep reading (so the device buffer stays empty) but drop the sound
+                        continue
+                    now = time.time() - self.t0 - self.pause_acc
                     data = np.asarray(data, dtype=np.float32)
                     if data.ndim == 1:
                         data = np.repeat(data[:, None], CH, axis=1)
