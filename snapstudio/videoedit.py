@@ -5,7 +5,7 @@ import time
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                               QFileDialog, QFormLayout, QHBoxLayout, QLabel, QMenu, QMessageBox, QProgressDialog,
+                               QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QProgressDialog,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QVBoxLayout, QWidget)
 
 from . import imaging, videoengine as ve
@@ -148,15 +148,22 @@ class TimelineWidget(QWidget):
         # speed ranges
         for a, b, sp in getattr(tab, "speed_segments", ()):
             xa, xb = self.x_of(a), self.x_of(b)
-            col = QColor("#8d94a8") if abs(sp - 1) < 1e-3 else (QColor("#3aa0ff") if sp < 1 else QColor("#ff9f43"))
+            col = (QColor("#ff4d4f") if sp <= 0 else QColor("#8d94a8") if abs(sp - 1) < 1e-3
+                   else (QColor("#3aa0ff") if sp < 1 else QColor("#ff9f43")))
             band = QColor(col); band.setAlpha(45)
             p.fillRect(QRectF(xa, 0, xb - xa, h), band)
-            lab = f"{sp:.3g}x"
+            lab = "cut" if sp <= 0 else f"{sp:.3g}x"
             f2 = QFont(self.font()); f2.setPixelSize(10); f2.setBold(True); p.setFont(f2)
             tw = p.fontMetrics().horizontalAdvance(lab) + 8
             p.setPen(Qt.NoPen); p.setBrush(col)
             p.drawRoundedRect(QRectF(xa + 2, 2, min(tw, max(10, xb - xa - 4)), 13), 4, 4)
             p.setPen(QColor("#101010")); p.drawText(QPointF(xa + 6, 12), lab)
+            if sp <= 0:                                           # hatch the removed part
+                p.setPen(QPen(QColor(255, 77, 79, 120), 1))
+                x = xa
+                while x < xb:
+                    p.drawLine(QPointF(x, h), QPointF(min(x + h, xb), max(0.0, h - (min(x + h, xb) - x))))
+                    x += 8
         for z in getattr(tab, "zooms", ()):
             xa, xb = self.x_of(z["t0"]), self.x_of(z["t1"])
             col = QColor("#3ecf8e")
@@ -346,22 +353,25 @@ class SpeedDialog(QDialog):
 
     def __init__(self, segments, duration, playhead, trim_in, trim_out, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Speed changes")
+        self.setWindowTitle("Speed changes and cuts")
         self.duration, self.playhead = duration, playhead
         self.resize(560, 360)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("Give a time range its own speed. Outside the ranges the film plays at normal speed.\n"
-                           "Example: 15-20 s at 0.333x (a third of normal speed), 35-50 s at 2x (twice as fast)."))
+        v.addWidget(QLabel("Give a time range its own speed, or cut it out. Outside the ranges the film plays at normal speed.\n"
+                           "Example: 15-20 s at 0.333x (a third of normal speed), 35-50 s at 2x (twice as fast). "
+                           "Speed \"Cut\" (the lowest value) removes that part from the film."))
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["From (s)", "To (s)", "Speed"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setVisible(False)
         v.addWidget(self.table, 1)
         row = QHBoxLayout()
-        b_add = QPushButton("Add range"); b_rm = QPushButton("Remove selected")
+        b_add = QPushButton("Add range"); b_cut = QPushButton("Add cut"); b_rm = QPushButton("Remove selected")
         b_add.clicked.connect(lambda: self.add_row(self.playhead, min(duration, self.playhead + 5.0), 0.5))
+        b_cut.setToolTip("Add a part that will be removed from the film")
+        b_cut.clicked.connect(lambda: self.add_row(self.playhead, min(duration, self.playhead + 3.0), 0.0))
         b_rm.clicked.connect(self._remove)
-        row.addWidget(b_add); row.addWidget(b_rm); row.addStretch(1)
+        row.addWidget(b_add); row.addWidget(b_cut); row.addWidget(b_rm); row.addStretch(1)
         self.lbl = QLabel("")
         row.addWidget(self.lbl)
         v.addLayout(row)
@@ -376,8 +386,11 @@ class SpeedDialog(QDialog):
         r = self.table.rowCount()
         self.table.insertRow(r)
         for c, (val, lo, hi, dec, suf) in enumerate(((a, 0, self.duration, 2, " s"), (b, 0, self.duration, 2, " s"),
-                                                     (sp, 0.05, 20, 3, " x"))):
+                                                     (sp, 0.0, 20, 3, " x"))):
             s = QDoubleSpinBox(); s.setRange(lo, hi); s.setDecimals(dec); s.setSuffix(suf)
+            if c == 2:
+                s.setSpecialValueText("Cut (remove)")
+                s.setMinimum(0.0)
             s.setSingleStep(0.25 if c == 2 else 0.5); s.setValue(val)
             s.valueChanged.connect(self._upd)
             self.table.setCellWidget(r, c, s)
@@ -446,6 +459,15 @@ class ExportVideoDialog(QDialog):
         f.addRow("", self.smooth)
         self.speed.valueChanged.connect(self._speed_changed)
         self.newlen.valueChanged.connect(self._len_changed)
+        self.join = QComboBox()
+        self.join.addItems(["Hard cut", "Dissolve (soft blend)", "Flash (white)", "Fade in from black"])
+        self.join_dur = QDoubleSpinBox(); self.join_dur.setRange(0.1, 3.0); self.join_dur.setSingleStep(0.1)
+        self.join_dur.setDecimals(1); self.join_dur.setValue(0.4); self.join_dur.setSuffix(" s")
+        has_cut = any(s[2] <= 0 for s in segments)
+        self.join.setEnabled(has_cut); self.join_dur.setEnabled(has_cut)
+        self.join.setToolTip("What the viewer sees where a cut-out part has been removed")
+        f.addRow("Where parts are joined:", self.join)
+        f.addRow("Transition length:", self.join_dur)
         f.addRow("GIF speed:", self.gfps)
         f.addRow("GIF size:", self.gw)
         f.addRow(QLabel(f"Range: {fmt_t(t_in)} - {fmt_t(t_out)}  ({t_out - t_in:.1f} s) of {info.w} x {info.h}"
@@ -456,6 +478,8 @@ class ExportVideoDialog(QDialog):
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         f.addRow(bb)
         self.fmt.currentIndexChanged.connect(self._upd)
+        self.join.currentIndexChanged.connect(lambda *_: self.join_dur.setEnabled(has_cut and self.join.currentIndex() > 0))
+        self.join_dur.setEnabled(False)
         self._upd()
         self._refresh_len()
 
@@ -472,7 +496,7 @@ class ExportVideoDialog(QDialog):
     def _refresh_len(self):
         m = ve.build_speed_map(self.t_in, self.t_out, self.speed.value(), self.segments)
         self.outlen.setText(f"{ve.out_length(m):.1f} s")
-        self.smooth.setEnabled(any(sp < 0.99 for _, _, sp in m))
+        self.smooth.setEnabled(any(0 < sp < 0.99 for _, _, sp in m))
 
     def _upd(self):
         gif = self.fmt.currentIndex() == 2
@@ -485,7 +509,8 @@ class ExportVideoDialog(QDialog):
         crf = (17, 21, 27)[self.q.currentIndex()]
         return ve.ExportOptions(fmt, crf, self.audio.isChecked() and info.has_audio, self.gfps.value(),
                                 self.gw.value(), t_in, t_out, self.speed.value(),
-                                self.smooth.isChecked(), self.segments)
+                                self.smooth.isChecked(), self.segments,
+                                ("none", "dissolve", "flash", "black")[self.join.currentIndex()], self.join_dur.value())
 
     def extension(self):
         return ("mp4", "webm", "gif")[self.fmt.currentIndex()]
@@ -586,17 +611,20 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.chk_zoom.setChecked(True)
         self.chk_zoom.setToolTip("Let the editor view follow the zoom while you play or scrub")
         self.chk_zoom.toggled.connect(lambda _: self._apply_camera(self.t))
-        self.b_speed = QPushButton("Speed...")
+        self.b_speed = QPushButton("Speed / cut...")
         self.b_speed.setToolTip("Slow motion / fast forward for parts of the film")
         self.b_speed.clicked.connect(self.edit_speed)
         self.b_frame = QPushButton("Save frame..."); self.b_frame.clicked.connect(self.save_frame)
+        self.b_parts = QPushButton("Export parts...")
+        self.b_parts.setToolTip("Save the parts between the cuts (or every marked part) as separate files")
+        self.b_parts.clicked.connect(self.export_parts)
         self.b_export = QPushButton(icon("video"), "  Export video...")
         self.b_export.setDefault(True); self.b_export.clicked.connect(lambda: self.export_dialog())
         for x in (self.b_back, self.b_play, self.b_fwd, self.lbl_time, self.b_in, self.b_out, self.b_trim_clear,
                   self.lbl_trim):
             h.addWidget(x)
         h.addStretch(1)
-        h.addWidget(self.b_hide); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_export)
+        h.addWidget(self.b_hide); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_parts); h.addWidget(self.b_export)
         return w
 
     def _build_timing_panel(self) -> QWidget:
@@ -727,7 +755,8 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         whole = self.trim_in <= 1e-3 and self.trim_out >= self.info.duration - 1e-3
         txt = "" if whole else f"  Export range {fmt_t(self.trim_in)} - {fmt_t(self.trim_out)}"
         if self.speed_segments:
-            txt += f"  {len(self.speed_segments)} speed range(s)"
+            n_cut = sum(1 for s in self.speed_segments if s[2] <= 0)
+            txt += f"  {len(self.speed_segments) - n_cut} speed range(s)" + (f"  {n_cut} cut(s)" if n_cut else "")
         if self.zooms:
             txt += f"  {len(self.zooms)} zoom(s)"
         self.lbl_trim.setText(txt)
@@ -910,6 +939,58 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         return ok
 
     exported = Signal(str)
+
+    def export_parts(self):
+        """Every kept stretch (between cuts) - or every marked range - becomes its own file."""
+        self.pause()
+        smap = [x for x in ve.build_speed_map(self.trim_in, self.trim_out, 1.0, self.speed_segments) if x[2] > 0]
+        if not self.speed_segments:
+            QMessageBox.information(self, "Export parts",
+                                    "Mark the parts first with Speed / cut...: add cuts or ranges, then every part "
+                                    "can be saved as its own file.")
+            return
+        whole = [[a, b] for a, b, _ in smap]
+        merged = []
+        for a, b in whole:
+            if merged and abs(merged[-1][1] - a) < 1e-6:
+                merged[-1][1] = b
+            else:
+                merged.append([a, b])
+        n_cut = sum(1 for s in self.speed_segments if s[2] <= 0)
+        modes = []
+        if n_cut:
+            modes.append((f"Parts between the cuts ({len(merged)} files)", merged))
+        modes.append((f"Every marked part and the gaps between ({len(whole)} files)", whole))
+        if len(modes) > 1:
+            name, ok = QInputDialog.getItem(self, "Export parts", "How should the film be divided?",
+                                            [m[0] for m in modes], 0, False)
+            if not ok:
+                return
+            parts = dict(modes)[name]
+        else:
+            parts = modes[0][1]
+        d = ExportVideoDialog(self.info, self.trim_in, self.trim_out, self.speed_segments, self)
+        d.setWindowTitle("Export parts")
+        d.join.setEnabled(False); d.join_dur.setEnabled(False)
+        if d.exec() != QDialog.Accepted:
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Folder for the parts", os.path.dirname(self.path))
+        if not folder:
+            return
+        stem, ext = os.path.splitext(os.path.basename(self.path))[0], d.extension()
+        done = []
+        for i, (a, b) in enumerate(parts, 1):
+            o = d.options(self.info, a, b)
+            o.join = "none"
+            out = os.path.join(folder, f"{stem}_part{i:02d}.{ext}")
+            ok, msg = self.export(out, o)
+            if not ok:
+                if msg != "Cancelled.":
+                    QMessageBox.warning(self, "Export parts", msg or "Export failed.")
+                break
+            done.append(out)
+        if done:
+            self.status.emit(f"Exported {len(done)} of {len(parts)} parts to {folder}")
 
     def export(self, out: str, o: ve.ExportOptions) -> tuple[bool, str]:
         info, sc = self.info, self.scene

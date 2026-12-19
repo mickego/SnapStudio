@@ -247,6 +247,8 @@ class ExportOptions:
     speed: float = 1.0        # 0.33 = three times slower, 2 = twice as fast
     smooth: bool = False      # interpolate frames when slowing down (slower to export)
     segments: tuple = ()      # ((from, to, speed), ...) in source seconds; override `speed` inside their range
+    join: str = "none"        # what happens where a cut is closed: none | dissolve | flash | black
+    join_dur: float = 0.4     # length of that transition in seconds
 
 
 def atempo_chain(sp: float) -> str:
@@ -266,7 +268,7 @@ def build_speed_map(t_in: float, t_out: float, base: float, segs) -> list:
     for a, b, sp in sorted(segs or ()):
         a, b = max(a, t_in), min(b, t_out)
         if b - a > 0.02:
-            clean.append((a, b, min(max(sp, 0.05), 20.0)))
+            clean.append((a, b, 0.0 if sp <= 0.0 else min(max(sp, 0.05), 20.0)))   # speed 0 = cut this part out
     out, cur = [], t_in
     for a, b, sp in clean:
         a = max(a, cur)
@@ -281,14 +283,34 @@ def build_speed_map(t_in: float, t_out: float, base: float, segs) -> list:
     return out or [(t_in, t_out, base)]
 
 
+def blend_join(buf, base, a: float):
+    """Mix a frame (BGRA bytearray) towards `base` (previous frame bytes, "flash" = white, "black"); a = weight of buf."""
+    import numpy as np
+    cur = np.frombuffer(buf, dtype=np.uint8)
+    ai = int(min(max(a, 0.0), 1.0) * 256)
+    if isinstance(base, str):
+        v = 255 if base == "flash" else 0
+        b = np.full(cur.shape, v, dtype=np.uint16)
+        b[3::4] = 255
+    else:
+        b = np.frombuffer(base, dtype=np.uint8).astype(np.uint16)
+    out = (b * (256 - ai) + cur.astype(np.uint16) * ai) >> 8
+    buf[:] = out.astype(np.uint8).tobytes()
+
+
 def out_length(speed_map) -> float:
-    return sum((b - a) / s for a, b, s in speed_map)
+    return sum((b - a) / s for a, b, s in speed_map if s > 0)
+
+
+def cut_ranges(speed_map) -> list:
+    return [(a, b) for a, b, s in speed_map if s <= 0]
 
 
 def write_cmd(info: VideoInfo, out: str, o: ExportOptions):
     exe = ffmpeg_exe()
-    smap = build_speed_map(o.t_in, o.t_out, o.speed, o.segments)
-    retime = not (len(smap) == 1 and abs(smap[0][2] - 1.0) < 1e-3)
+    full = build_speed_map(o.t_in, o.t_out, o.speed, o.segments)
+    smap = [x for x in full if x[2] > 0]                  # parts that are kept (source seconds)
+    retime = not (len(full) == 1 and abs(full[0][2] - 1.0) < 1e-3)
     out_fps = info.fps if o.fmt != "gif" else min(info.fps, o.gif_fps)
     cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", f"{info.w}x{info.h}",
            "-r", f"{info.fps:g}", "-i", "-"]
@@ -299,9 +321,23 @@ def write_cmd(info: VideoInfo, out: str, o: ExportOptions):
     if use_audio:
         n = len(smap)
         parts = [f"[1:a:0]asplit={n}" + "".join(f"[s{k}]" for k in range(n))] if n > 1 else []
+        flags, prev_cut = [], False                      # tiny fades next to a cut remove clicks
+        for i, (a, b, sp) in enumerate(full):
+            if sp <= 0:
+                prev_cut = True
+                continue
+            nxt = full[i + 1][2] <= 0 if i + 1 < len(full) else False
+            flags.append((prev_cut, nxt))
+            prev_cut = False
         for k, (a, b, sp) in enumerate(smap):
             src = f"[s{k}]" if n > 1 else "[1:a:0]"
             tempo = "" if abs(sp - 1.0) < 1e-3 else "," + atempo_chain(sp)
+            ln = (b - a) / sp
+            fi, fo = flags[k]
+            if fi and ln > 0.1:
+                tempo += ",afade=t=in:d=0.03"
+            if fo and ln > 0.1:
+                tempo += f",afade=t=out:st={ln - 0.03:.4f}:d=0.03"
             lab = f"[a{k}]" if n > 1 else "[aout]"
             parts.append(f"{src}atrim=start={a:.4f}:end={b:.4f},asetpts=PTS-STARTPTS{tempo}{lab}")
         if n > 1:
@@ -309,9 +345,12 @@ def write_cmd(info: VideoInfo, out: str, o: ExportOptions):
         cmd += ["-filter_complex", ";".join(parts), "-map", "[aout]"]
     vf = []
     if retime:
-        cum, pieces = 0.0, []
-        for a, b, sp in smap:
-            pieces.append((a - o.t_in, b - o.t_in, sp, cum))
+        cum, pieces, cutacc = 0.0, [], 0.0
+        for a, b, sp in full:                             # cut parts are dropped before ffmpeg: use "closed up" time
+            if sp <= 0:
+                cutacc += b - a
+                continue
+            pieces.append((a - o.t_in - cutacc, b - o.t_in - cutacc, sp, cum))
             cum += (b - a) / sp
         a, b, sp, c0 = pieces[-1]
         e = f"{c0:.6f}+(T-{a:.6f})/{sp:.6f}"
@@ -365,12 +404,33 @@ class Exporter:
                                   creationflags=_NOWIN)
         cancelled = False
         try:
+            cuts = cut_ranges(build_speed_map(o.t_in, o.t_out, o.speed, o.segments))
+            jn = o.join if cuts else "none"
+            k = max(1, int(round(o.join_dur * info.fps)))
+            prev_cut, left, base, last = False, 0, None, None
             for i in range(n):
                 buf = bytearray(info.frame_bytes)
                 if not read_exact(reader.stdout, buf):
                     break
-                self.compose(o.t_in + i / info.fps, buf)
+                t = o.t_in + i / info.fps
+                if cuts and any(a - 1e-6 <= t < b - 1e-6 for a, b in cuts):      # this frame is cut out
+                    prev_cut = True
+                    if self.tick and self.tick(i + 1, n) is False:
+                        cancelled = True
+                        break
+                    continue
+                self.compose(t, buf)
+                if prev_cut and jn != "none":
+                    left = k
+                    base = last if jn == "dissolve" else jn          # frozen last frame, or "flash"/"black"
+                prev_cut = False
+                if left > 0 and base is not None:
+                    j = k - left
+                    a = (j + 1) / (k + 1)
+                    blend_join(buf, base, a * a if base == "flash" else a)
+                    left -= 1
                 writer.stdin.write(buf)
+                last = buf
                 if self.tick and self.tick(i + 1, n) is False:
                     cancelled = True
                     break

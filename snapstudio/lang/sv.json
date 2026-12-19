@@ -612,5 +612,22 @@
  "Object: rotate / mirror": "Objekt: rotera / spegla",
  "Select an object first (not blur or spotlight boxes).": "Markera ett objekt först (inte oskärpa eller spotlight).",
  "Rotate object": "Rotera objekt",
- "Angle in degrees (positive = clockwise):": "Vinkel i grader (positivt = medurs):"
+ "Angle in degrees (positive = clockwise):": "Vinkel i grader (positivt = medurs):",
+ "Speed / cut...": "Hastighet / klipp...",
+ "Speed changes and cuts": "Hastighet och klipp",
+ "Add cut": "Lägg till klipp",
+ "Add a part that will be removed from the film": "Lägg till en del som tas bort från filmen",
+ "Cut (remove)": "Klipp bort",
+ "Export parts...": "Exportera delar...",
+ "Export parts": "Exportera delar",
+ "Save the parts between the cuts (or every marked part) as separate files": "Spara delarna mellan klippen (eller varje markerad del) som egna filer",
+ "Where parts are joined:": "Där delarna skarvas:",
+ "Transition length:": "Övergångens längd:",
+ "Hard cut": "Hårt klipp",
+ "Dissolve (soft blend)": "Tona över (mjuk)",
+ "Flash (white)": "Blixt (vitt)",
+ "Fade in from black": "Tona in från svart",
+ "What the viewer sees where a cut-out part has been removed": "Vad tittaren ser där en bortklippt del har tagits bort",
+ "How should the film be divided?": "Hur ska filmen delas?",
+ "Folder for the parts": "Mapp för delarna"
 }
