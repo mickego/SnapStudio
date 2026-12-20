@@ -41,6 +41,7 @@ class FeaturesMixin:
         self.dock.ocr_requested.connect(self.history_ocr)
         self.dock.save_requested.connect(self.history_save)
         self.dock.merge_requested.connect(self.history_merge)
+        self.dock.slideshow_requested.connect(self.history_slideshow)
         self.dock.index_all_requested.connect(self.history_index_all)
         self._dock_timer = QTimer(self)
         self._dock_timer.setSingleShot(True)
@@ -352,6 +353,18 @@ class FeaturesMixin:
             out = merge_images(imgs, d.dir.currentData(), d.gap.value(), d.bg.color, d.fit.isChecked())
             self.new_tab(out, "Merged")
             self.show_front()
+
+    def history_slideshow(self, ids):
+        imgs = [self.history.image(self.history.get(i)) for i in ids if self.history.get(i)]
+        self.slideshow(imgs)
+
+    def slideshow(self, images=None):
+        from .slideshow import SlideshowDialog
+        d = SlideshowDialog(self, images)
+        if d.exec() and getattr(d, "result_path", None):
+            self._notify("Video created", d.result_path)
+            if QMessageBox.question(self, "SnapStudio", "Open the video in the video editor?") == QMessageBox.Yes:
+                self.open_video(d.result_path)
 
     def history_save(self, ids):
         es = [self.history.get(i) for i in ids if self.history.get(i)]

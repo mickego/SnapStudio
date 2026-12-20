@@ -144,6 +144,7 @@ class _List(QListWidget):
 class HistoryDock(QDockWidget):
     open_requested = Signal(str)
     merge_requested = Signal(list)
+    slideshow_requested = Signal(list)
     save_requested = Signal(list)
     copy_requested = Signal(str)
     ocr_requested = Signal(str)
@@ -227,6 +228,7 @@ class HistoryDock(QDockWidget):
         m.addAction("Save as...", lambda: self.save_requested.emit(ids))
         if len(ids) > 1:
             m.addAction("Merge into one image", lambda: self.merge_requested.emit(ids))
+            m.addAction("Make a slideshow video of these", lambda: self.slideshow_requested.emit(ids))
         m.addSeparator()
         m.addAction("Index text of all captures (for search)", self.index_all_requested.emit)
         m.addAction("Delete", self.delete_selected)

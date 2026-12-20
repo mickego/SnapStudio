@@ -195,6 +195,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.a_send = {k: A(lbl, lambda k=k: self.send_to(k), None, "copy", tip="Puts the picture into " + lbl.split(" ")[-1] + " (Windows; the program must be installed)")
                        for k, lbl in (("word", "Send to Word"), ("powerpoint", "Send to PowerPoint"),
                                       ("excel", "Send to Excel"), ("outlook", "Send to Outlook (new e-mail)"))}
+        self.a_slide = A("Slideshow / film from pictures...", lambda: self.slideshow(), None, "copy",
+                         tip="Make a video from a number of pictures (files, open tabs, history): time per picture, transition, zoom, music")
         self.a_combine = A("Combine images / PDF...", self.combine_images, None, "copy",
                            tip="Put several pictures together into one picture, or save them as a PDF with one picture per page")
         self.a_print = A("Print...", self.print_image, "Ctrl+P")
@@ -255,6 +257,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         sm = m.addMenu("Send to")
         sm.addActions(list(self.a_send.values()))
         m.addAction(self.a_combine)
+        m.addAction(self.a_slide)
         m.addSeparator()
         m.addActions([self.a_close, self.a_quit])
         m = mb.addMenu("&Edit")
