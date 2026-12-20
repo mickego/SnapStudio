@@ -783,5 +783,17 @@
  "(no music)": "(ingen musik)",
  "Choose...": "Välj...",
  "Create video...": "Skapa video...",
- "Creating the video...": "Skapar videon..."
+ "Creating the video...": "Skapar videon...",
+ "Folders": "Mappar",
+ "Group the captures in folders (Pictures, Videos, series, your own)": "Gruppera bilderna i mappar (Bilder, Videor, serier, egna)",
+ "New folder...": "Ny mapp...",
+ "Folder name:": "Mappnamn:",
+ "Select all in this folder": "Markera alla i mappen",
+ "Rename folder...": "Byt namn på mapp...",
+ "Remove folder (keep the pictures)": "Ta bort mappen (behåll bilderna)",
+ "Delete folder and everything in it": "Radera mappen och allt i den",
+ "Delete the folder and its {n} item(s)? The original files of series and recordings are not touched.": "Radera mappen och dess {n} post(er)? De ursprungliga filerna från serier och inspelningar rörs inte.",
+ "Move to folder": "Flytta till mapp",
+ "Videos": "Videor",
+ "Series": "Serie"
 }

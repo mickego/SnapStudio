@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMenu, Q
 from . import effects, imaging, mask, ocr, share, translate, winapi
 from .capture import phys_rect_to_logical
 from .dialogs import OcrDialog
+from .i18n import tr
 from .dialogs_extra import (MaskDialog, MergeDialog, RegionsDialog, SeriesDialog, TextToImageDialog, merge_images)
 from .history import HistoryDock, HistoryStore, TextIndexer
 from .jobs import Job
@@ -291,10 +292,10 @@ class FeaturesMixin:
             self.statusBar().showMessage(f"{desc}: {text}", 5000)
 
     # ------------------------------------------------------------------ history sidebar
-    def _history_add(self, img, desc, kind="image", out=""):
+    def _history_add(self, img, desc, kind="image", out="", folder=""):
         if not self.cfg.get("history.keep"):
             return None
-        e = self.history.add(img, desc, kind, out)
+        e = self.history.add(img, desc, kind, out, folder)
         self.history.prune(self.cfg.get("history.max"))
         self.dock.refresh()
         if kind == "image" and self.cfg.get("history.index_text"):
@@ -498,11 +499,31 @@ class FeaturesMixin:
             else:
                 self._start_series(QRect(self.cap.last_rect))
 
+    def _series_to_history(self, folder, path, n, video=False):
+        """Every picture / clip of an automatic series goes into its own folder in the side panel."""
+        try:
+            if video:
+                from . import videoengine as ve
+                info = ve.probe(path)
+                img = ve.read_frame(info, 0.0) if info else None
+                if img is None or img.isNull():
+                    img = QImage(160, 100, QImage.Format_RGB32)
+                self._history_add(img, os.path.basename(path), "video", path, folder)
+            else:
+                img = QImage(path)
+                if not img.isNull():
+                    self._history_add(img, os.path.basename(path), "image", path, folder)
+        except Exception:
+            pass
+
     def _start_series(self, rect):
+        import datetime
         sc = self.cfg.get("series")
+        sfolder = f"{tr('Series')} {datetime.datetime.now():%Y-%m-%d %H:%M}"
         folder = sc["folder"] or os.path.join(self.cfg.get("save_dir"), "Series")
         if sc.get("mode") == "clips":
             self.series = ClipSeries(rect, sc["interval"], sc.get("clip_seconds", 5), folder, self.cfg.get("record"), sc["max"], self)
+            self.series.saved.connect(lambda p, n: self._series_to_history(sfolder, p, n, True))
             self.series.saved.connect(lambda p, n: (self.statusBar().showMessage(f"Series: {n} clips ({os.path.basename(p)})", 4000),
                                                     self.tray.setToolTip(f"Series running: {n} clips")))
             self.series.finished.connect(lambda m: (self.tray.setToolTip("SnapStudio"), self._notify("Series", m + f"\n{folder}")))
@@ -511,6 +532,7 @@ class FeaturesMixin:
             return
         self.series = SeriesCapturer(rect, sc["interval"], folder, self.cfg.get("format"), self.cfg.get("jpeg_quality"),
                                      sc["on_change"], sc["threshold"], sc["max"], self)
+        self.series.saved.connect(lambda p, n: self._series_to_history(sfolder, p, n))
         self.series.saved.connect(lambda p, n: (self.statusBar().showMessage(f"Series: {n} images ({os.path.basename(p)})", 4000),
                                                 self.tray.setToolTip(f"Series running: {n} images")))
         self.series.finished.connect(lambda m: (self.tray.setToolTip("SnapStudio"), self._notify("Series", m + f"\n{folder}")))
