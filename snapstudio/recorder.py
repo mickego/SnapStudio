@@ -4,7 +4,7 @@ import subprocess
 import time
 
 from PIL import Image
-from PySide6.QtCore import QObject, QRect, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from . import imaging, recaudio, recinput
@@ -56,6 +56,8 @@ class Recorder(QObject):
         if fmt == "mp4":   # even dimensions for yuv420p
             self.rect.setWidth(self.rect.width() & ~1)
             self.rect.setHeight(self.rect.height() & ~1)
+        self.out_size = self.rect.size()                 # the size of the film; the captured area may move / zoom later
+        self.rect_log = [(0.0, QRect(self.rect))]
         self.fps, self.max_seconds, self.gif_width = max(1, fps), max_seconds, gif_width
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt_Precise())
@@ -77,7 +79,7 @@ class Recorder(QObject):
             if not exe:
                 self.finished.emit("", "MP4 needs the 'imageio-ffmpeg' package (pip install imageio-ffmpeg).")
                 return False
-            w, h = self.rect.width(), self.rect.height()
+            w, h = self.out_size.width(), self.out_size.height()
             if self.opts.get("audio_mic") or self.opts.get("audio_sys"):
                 self.video_path = self.path + ".video.mp4"
             cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-framerate", str(self.fps),
@@ -117,10 +119,11 @@ class Recorder(QObject):
             img = grab_rect_fast(self.rect)
             if self.tracker is not None:
                 ev, pos = self.tracker.snapshot()
-                recinput.draw_overlay(img, self.rect, t, ev, pos, cursor=bool(self.opts.get("cursor")))
+                recinput.draw_overlay(img, self.rect, t, ev, pos, cursor=bool(self.opts.get("cursor")),
+                                      scale=self.out_size.width() / max(1, self.rect.width()))
+            if img.size() != self.out_size:
+                img = img.scaled(self.out_size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
             if self.fmt == "mp4":
-                if img.size() != self.rect.size():
-                    img = img.scaled(self.rect.size())
                 # constant frame rate: the picture is repeated as often as the elapsed (un-paused) time requires
                 due = min(self.fps * 30, int(round(t * self.fps)) + 1 - self._written)
                 if due > 0:
@@ -140,6 +143,27 @@ class Recorder(QObject):
         self.tick.emit(t)
         if self.max_seconds and t >= self.max_seconds:
             self.stop("Time limit reached.")
+
+    def set_rect(self, r: QRect):
+        """Move / zoom the captured area while recording. The film keeps its size: the area is scaled to it, and its
+        proportions are kept so nothing is stretched."""
+        w = max(64, r.width())
+        h = max(36, int(round(w * self.out_size.height() / max(1, self.out_size.width()))))
+        nr = QRect(r.x(), r.y(), w, h)
+        if nr == self.rect:
+            return
+        self.rect = nr
+        t = time.time() - self.t0 - self._paused_total
+        self.rect_log.append((t, QRect(nr)))
+
+    def _rect_at(self, t):
+        cur = self.rect_log[0][1]
+        for tt, rr in self.rect_log:
+            if tt <= t:
+                cur = rr
+            else:
+                break
+        return cur
 
     def pause(self):
         """Stops recording picture, sound and input log until resume(). The time in between is not in the video."""
@@ -253,11 +277,14 @@ class Recorder(QObject):
             return
         try:
             import json
-            r = self.rect
-            rel = lambda x, y: (int(x - r.x()), int(y - r.y()))
-            data = {"version": 1, "size": [r.width(), r.height()], "duration": round(total, 3),
-                    "clicks": [[c[0], *rel(c[1], c[2]), c[3]] for c in tr.clicklog],
-                    "cursor": [[c[0], *rel(c[1], c[2])] for c in tr.track]}
+            ow, oh = self.out_size.width(), self.out_size.height()
+
+            def rel(t, x, y):                       # relative to the area as it was at that moment, in film pixels
+                r = self._rect_at(t)
+                return (int((x - r.x()) * ow / max(1, r.width())), int((y - r.y()) * oh / max(1, r.height())))
+            data = {"version": 1, "size": [ow, oh], "duration": round(total, 3),
+                    "clicks": [[c[0], *rel(c[0], c[1], c[2]), c[3]] for c in tr.clicklog],
+                    "cursor": [[c[0], *rel(c[0], c[1], c[2])] for c in tr.track]}
             with open(self.path + ".snapevents.json", "w", encoding="utf-8") as f:
                 json.dump(data, f)
         except Exception:

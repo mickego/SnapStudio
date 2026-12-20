@@ -82,6 +82,8 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     f.addRow("Frames per second:", b.spin("record.fps", 1, 30))
     f.addRow("Max length (GIF):", b.spin("record.max_seconds", 3, 3600, " s"))
     f.addRow("Quick clip length (hotkey):", b.spin("record.clip_seconds", 1, 600, " s"))
+    f.addRow(b.check("record.show_frame", "Show a frame around the chosen area while recording and during an automatic series"))
+    f.addRow(b.check("record.frame_adjust", "Let me move and resize the frame while recording (edges = move, corners = larger / smaller)"))
     f.addRow("Max length (MP4, 0 = no limit):", b.spin("record.max_seconds_mp4", 0, 86400, " s"))
     f.addRow("GIF max width:", b.spin("record.gif_width", 200, 3000, " px"))
     from . import recaudio

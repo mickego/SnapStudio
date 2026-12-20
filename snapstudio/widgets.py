@@ -1,5 +1,5 @@
-from PySide6.QtCore import QPoint, QTimer, Qt, Signal
-from PySide6.QtGui import QGuiApplication, QPixmap, QImage
+from PySide6.QtCore import QPoint, QRect, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from .i18n import tr
 
@@ -37,6 +37,110 @@ class Toast(QWidget):
     def mousePressEvent(self, e):
         self.clicked.emit()
         self.close()
+
+
+class AreaFrame(QWidget):
+    """A coloured frame drawn just OUTSIDE the chosen area, so you can see which area is being recorded /
+    photographed. It lies outside the captured rectangle, so it never ends up in the video or the pictures.
+    Normally mouse clicks go straight through it. With adjustable=True the frame can be grabbed while recording:
+    drag an edge to MOVE the area, drag a corner to make it larger / smaller (the proportions are kept)."""
+    rect_changed = Signal(object)                  # the new area, logical coordinates
+
+    def __init__(self, region_logical, color="#d32f3f", adjustable=False):
+        flags = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
+        if not adjustable:
+            flags |= Qt.WindowTransparentForInput
+        super().__init__(None, flags)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.adjustable = adjustable
+        self.T, self.M = (10, 3) if adjustable else (4, 3)       # thickness, gap to the captured area
+        self.color = QColor(color)
+        self.base = QColor(color)
+        self.region = QRect(region_logical)
+        self.aspect = max(0.1, region_logical.width() / max(1, region_logical.height()))
+        self._drag = None
+        self.setMouseTracking(adjustable)
+        self._layout()
+
+    @property
+    def o(self):
+        return self.T + self.M + 2                 # 2 px of air between the frame and the captured area
+
+    def _layout(self):
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QRegion
+        o = self.o
+        self.setGeometry(self.region.adjusted(-o, -o, o, o))
+        outer = QRect(0, 0, self.width(), self.height())
+        inner = outer.adjusted(o - 2, o - 2, -(o - 2), -(o - 2))
+        mid = outer.adjusted(self.M, self.M, -self.M, -self.M)
+        reg = QRegion(mid).subtracted(QRegion(inner))
+        if self.adjustable:                          # bigger square handles in the corners
+            c = o - 2
+            for x, y in ((0, 0), (self.width() - c, 0), (0, self.height() - c), (self.width() - c, self.height() - c)):
+                reg = reg.united(QRegion(QRect(x, y, c, c)))
+        self.setMask(reg)
+        self.update()
+
+    def set_color(self, c):
+        self.base = QColor(c)
+        self.color = QColor(c)
+        self.update()
+
+    def flash(self, ms=160):
+        self.color = QColor("#ffffff")
+        self.update()
+        QTimer.singleShot(ms, lambda: (setattr(self, "color", QColor(self.base)), self.update()))
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), self.color)
+        if self.adjustable:
+            c = self.o - 2
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#ffffff"))
+            for x, y in ((0, 0), (self.width() - c, 0), (0, self.height() - c), (self.width() - c, self.height() - c)):
+                p.drawRect(x + 2, y + 2, c - 4, c - 4)
+
+    # ---- dragging
+    def _corner_at(self, pos):
+        c = self.o - 2
+        left, right = pos.x() < c, pos.x() >= self.width() - c
+        top, bottom = pos.y() < c, pos.y() >= self.height() - c
+        if (left or right) and (top or bottom):
+            return ("l" if left else "r") + ("t" if top else "b")
+        return None
+
+    def mouseMoveEvent(self, e):
+        if not self.adjustable:
+            return
+        if self._drag is None:
+            k = self._corner_at(e.position().toPoint())
+            self.setCursor(Qt.SizeFDiagCursor if k in ("lt", "rb") else Qt.SizeBDiagCursor if k else Qt.SizeAllCursor)
+            return
+        mode, p0, base = self._drag
+        g = e.globalPosition().toPoint()
+        if mode == "move":
+            self.region = base.translated(g - p0)
+        else:
+            ax = base.right() if mode[0] == "l" else base.left()            # the opposite corner stays put
+            ay = base.bottom() if mode[1] == "t" else base.top()
+            dx, dy = abs(g.x() - ax), abs(g.y() - ay)
+            w = max(100, dx, int(dy * self.aspect))
+            h = int(round(w / self.aspect))
+            x = ax - w + 1 if mode[0] == "l" else ax
+            y = ay - h + 1 if mode[1] == "t" else ay
+            self.region = QRect(x, y, w, h)
+        self._layout()
+        self.rect_changed.emit(QRect(self.region))
+
+    def mousePressEvent(self, e):
+        if self.adjustable and e.button() == Qt.LeftButton:
+            k = self._corner_at(e.position().toPoint())
+            self._drag = (k or "move", e.globalPosition().toPoint(), QRect(self.region))
+
+    def mouseReleaseEvent(self, _e):
+        self._drag = None
 
 
 class RecordBar(QWidget):

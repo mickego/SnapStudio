@@ -795,5 +795,7 @@
  "Delete the folder and its {n} item(s)? The original files of series and recordings are not touched.": "Radera mappen och dess {n} post(er)? De ursprungliga filerna från serier och inspelningar rörs inte.",
  "Move to folder": "Flytta till mapp",
  "Videos": "Videor",
- "Series": "Serie"
+ "Series": "Serie",
+ "Show a frame around the chosen area while recording and during an automatic series": "Visa en ram runt det valda området under inspelning och automatisk serie",
+ "Let me move and resize the frame while recording (edges = move, corners = larger / smaller)": "Låt mig flytta och ändra ramen under inspelning (kanter = flytta, hörn = större / mindre)"
 }

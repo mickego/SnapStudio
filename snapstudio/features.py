@@ -16,7 +16,7 @@ from .history import HistoryDock, HistoryStore, TextIndexer
 from .jobs import Job
 from .recorder import Recorder
 from .series import ClipSeries, SeriesCapturer
-from .widgets import RecordBar, Toast
+from .widgets import AreaFrame, RecordBar, Toast
 
 PURPOSES = {
     "region": ("region", "edit"), "quick_region": ("region", "quick"), "fullscreen": ("fullscreen", "edit"),
@@ -30,6 +30,7 @@ STYLE_KEYS = ("color", "fill", "fill_on", "width", "font_size", "bold", "shadow"
 
 
 class FeaturesMixin:
+    _area_frame = None
     # ------------------------------------------------------------------ setup
     def init_features(self):
         self.history = HistoryStore()
@@ -455,6 +456,18 @@ class FeaturesMixin:
             rec.stopping.connect(self._rec_bar.set_saving)
             if self._rec_bar.visible_ok:
                 self._rec_bar.show()
+        if geo is not None and self.cfg.get("record.show_frame"):
+            adj = bool(self.cfg.get("record.frame_adjust"))
+            self._show_frame(lrect, "#d32f3f", adj)
+            if adj and self._area_frame is not None:
+                k = rec.rect.width() / max(1, lrect.width())               # physical pixels per logical pixel
+                p0, l0 = QRect(rec.rect), QRect(lrect)
+
+                def _moved(lr, rec=rec, k=k, p0=p0, l0=l0):
+                    rec.set_rect(QRect(int(round(p0.x() + (lr.x() - l0.x()) * k)), int(round(p0.y() + (lr.y() - l0.y()) * k)),
+                                       int(round(lr.width() * k)), int(round(lr.height() * k))))
+                self._area_frame.rect_changed.connect(_moved)
+            rec.paused_changed.connect(lambda pz: self._area_frame and self._area_frame.set_color("#ff9800" if pz else "#d32f3f"))
         self.tray.setToolTip("Recording... press the hotkey again or use the tray menu to stop")
         self._notify("Recording started", "Press the record hotkey again, or use the tray menu, to stop.")
 
@@ -462,7 +475,21 @@ class FeaturesMixin:
         if self._rec_bar is not None:
             self._rec_bar.set_time(t)
 
+    def _show_frame(self, lrect, color, adjustable=False):
+        self._hide_frame()
+        try:
+            self._area_frame = AreaFrame(lrect, color, adjustable)
+            self._area_frame.show()
+        except Exception:
+            self._area_frame = None
+
+    def _hide_frame(self):
+        if self._area_frame is not None:
+            self._area_frame.close()
+            self._area_frame = None
+
     def _rec_done(self, path, msg):
+        self._hide_frame()
         if self._rec_bar is not None:
             self._rec_bar.close()
             self._rec_bar = None
@@ -520,6 +547,10 @@ class FeaturesMixin:
         import datetime
         sc = self.cfg.get("series")
         sfolder = f"{tr('Series')} {datetime.datetime.now():%Y-%m-%d %H:%M}"
+        if rect is not None and self.cfg.get("record.show_frame"):
+            _g, _lr = phys_rect_to_logical(rect)
+            if _g is not None:
+                self._show_frame(_lr, "#2e9d6a")
         folder = sc["folder"] or os.path.join(self.cfg.get("save_dir"), "Series")
         if sc.get("mode") == "clips":
             self.series = ClipSeries(rect, sc["interval"], sc.get("clip_seconds", 5), folder, self.cfg.get("record"), sc["max"], self)
@@ -527,6 +558,8 @@ class FeaturesMixin:
             self.series.saved.connect(lambda p, n: (self.statusBar().showMessage(f"Series: {n} clips ({os.path.basename(p)})", 4000),
                                                     self.tray.setToolTip(f"Series running: {n} clips")))
             self.series.finished.connect(lambda m: (self.tray.setToolTip("SnapStudio"), self._notify("Series", m + f"\n{folder}")))
+            self.series.saved.connect(lambda *_: self._area_frame and self._area_frame.flash())
+            self.series.finished.connect(lambda *_: self._hide_frame())
             self.series.start()
             self._notify("Series started", f"A {sc.get('clip_seconds', 5):g} s clip every {sc['interval']:g} s to {folder}. Use the series hotkey or tray menu to stop.")
             return
@@ -536,6 +569,8 @@ class FeaturesMixin:
         self.series.saved.connect(lambda p, n: (self.statusBar().showMessage(f"Series: {n} images ({os.path.basename(p)})", 4000),
                                                 self.tray.setToolTip(f"Series running: {n} images")))
         self.series.finished.connect(lambda m: (self.tray.setToolTip("SnapStudio"), self._notify("Series", m + f"\n{folder}")))
+        self.series.saved.connect(lambda *_: self._area_frame and self._area_frame.flash())
+        self.series.finished.connect(lambda *_: self._hide_frame())
         self.series.start()
         self._notify("Series started", f"Saving to {folder}. Use the series hotkey or tray menu to stop.")
 
