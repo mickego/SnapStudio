@@ -143,6 +143,8 @@ class SelectionOverlay(QWidget):
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setCursor(Qt.CrossCursor if mode not in ("window",) else Qt.ArrowCursor)
         self._winlike = mode in ("window", "element")
+        if self._winlike:
+            QTimer.singleShot(60, self._initial_hover)     # show a frame at once, before the mouse is moved
         self.cands, self.level, self._arr, self._last_calc = [], 0, None, 0.0
         self.sx = shot.image.width() / max(1, shot.logical.width())
         self.sy = shot.image.height() / max(1, shot.logical.height())
@@ -227,7 +229,7 @@ class SelectionOverlay(QWidget):
             p.setClipRect(bright)
             p.drawPixmap(0, 0, self.bg)
             p.restore()
-            p.setPen(QPen(QColor("#00b0ff"), 2 if self.mode == "window" else 1))
+            p.setPen(QPen(QColor("#00b0ff"), 2 if self._winlike else 1))
             p.setBrush(Qt.NoBrush)
             p.drawRect(bright.adjusted(0, 0, -1, -1))
             if self.mode in ("region", "fixed"):
@@ -249,6 +251,13 @@ class SelectionOverlay(QWidget):
             p.drawLine(self.cursor.x(), 0, self.cursor.x(), self.height())
         if self.state == "idle" and not (self._winlike and self.hover):
             self._hint(p)
+        if getattr(self, "err", ""):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(180, 30, 30, 235))
+            p.drawRect(0, 0, self.width(), 26)
+            p.setPen(QColor("white"))
+            p.setFont(QFont("Segoe UI", 9))
+            p.drawText(10, 18, "Element detection failed (" + self.err[:120] + ") - details in %APPDATA%\\SnapStudio\\capture.log")
         if self.magnifier and self.mode in ("region", "freehand") and self.cursor.x() >= 0 and self.state != "adjust":
             self._magnifier(p)
 
@@ -455,12 +464,53 @@ class SelectionOverlay(QWidget):
         self._set_element_hover()
         self.update()
 
+    def _initial_hover(self):
+        try:
+            if self.cursor.x() < 0:
+                p = self.mapFromGlobal(QCursor.pos())
+                if self.rect().contains(p):
+                    self.cursor = p
+                    self._update_hover(p)
+                    self.update()
+        except Exception:
+            pass
+
     def _set_element_hover(self):
         l, t, r, b = self.cands[self.level]
         ox, oy = self.shot.phys.x(), self.shot.phys.y()
         self.hover = winapi.WinInfo(0, (l + ox, t + oy, r + ox, b + oy), "")
 
     def _update_element(self, pos: QPoint):
+        """Never lets an error stop the frame from showing: on failure the cause is written to capture.log and shown
+        on the screen, and the window / a small box under the pointer is used instead."""
+        try:
+            self._update_element_inner(pos)
+            self.err = ""
+        except Exception as e:  # noqa
+            import traceback
+            msg = f"{type(e).__name__}: {e}"
+            if getattr(self, "err", "") != msg:
+                try:
+                    import datetime, os
+                    base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "SnapStudio")
+                    os.makedirs(base, exist_ok=True)
+                    with open(os.path.join(base, "capture.log"), "a", encoding="utf-8") as f:
+                        f.write(f"{datetime.datetime.now()} element detection\n{traceback.format_exc()}\n")
+                except Exception:
+                    pass
+            self.err = msg
+            pt = self.to_phys(pos)
+            x, y = int(pt.x()), int(pt.y())
+            box = (x - 30, y - 20, x + 30, y + 20)
+            for w in self.windows:
+                l, t, r, b = w.rect
+                if l <= x < r and t <= y < b:
+                    box = (l, t, r, b)
+                    break
+            self.hover = winapi.WinInfo(0, box, "")
+            self.cands, self.level = [], 0
+
+    def _update_element_inner(self, pos: QPoint):
         import time
         from . import elements
         now = time.monotonic()
@@ -468,10 +518,7 @@ class SelectionOverlay(QWidget):
             return
         self._last_calc = now
         if self._arr is None:
-            import numpy as np
-            img = self.shot.image.convertToFormat(QImage.Format_RGB888)
-            buf = np.frombuffer(bytes(img.constBits()), dtype=np.uint8)
-            self._arr = buf.reshape(img.height(), img.bytesPerLine())[:, :img.width() * 3].reshape(img.height(), img.width(), 3)
+            self._arr = imaging.qimage_to_np(self.shot.image)
         ix, iy = int(pos.x() * self.sx), int(pos.y() * self.sy)
         H, W = self._arr.shape[:2]
         c = elements.candidates(self._arr, ix, iy, (0, 0, W, H))
