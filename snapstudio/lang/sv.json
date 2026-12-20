@@ -908,5 +908,9 @@
  "Image Studio (edit any picture)...": "Bildstudio (redigera valfri bild)...",
  "Open this picture in Image Studio": "Öppna den här bilden i Bildstudion",
  "A tab where you load any picture and edit it: sliders, crop, size, export, and the AI functions": "En flik där du laddar valfri bild och redigerar den: reglage, beskärning, storlek, export och AI-funktionerna",
- "Copies the picture of the current tab into a new Image Studio tab": "Kopierar bilden i aktuell flik till en ny Bildstudio-flik"
+ "Copies the picture of the current tab into a new Image Studio tab": "Kopierar bilden i aktuell flik till en ny Bildstudio-flik",
+ "Add to the side panel": "Lägg i högerpanelen",
+ "Puts the edited picture (with the adjustments) in the Captures panel on the right": "Lägger den redigerade bilden (med justeringarna) i panelen till höger",
+ "The side panel history is turned off in the settings.": "Historiken i sidopanelen är avstängd i inställningarna.",
+ "Added to the side panel": "Lagd i högerpanelen"
 }

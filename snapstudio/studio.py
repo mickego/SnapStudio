@@ -106,6 +106,8 @@ class StudioTab(EditorTab):
         r.addWidget(self._btn(tr("Load picture..."), self.load_dialog, tr("Load any picture into this tab (replaces the current one)")))
         r.addWidget(self._btn(tr("From clipboard"), self.load_clipboard))
         v.addLayout(r)
+        v.addWidget(self._btn(tr("Add to the side panel"), self.to_history,
+                              tr("Puts the edited picture (with the adjustments) in the Captures panel on the right")))
         r = QHBoxLayout()
         r.addWidget(self._btn(tr("Fit"), lambda: self.view.fit(True)))
         r.addWidget(self._btn("100%", lambda: self.view.set_zoom(1.0)))
@@ -385,6 +387,14 @@ class StudioTab(EditorTab):
         self._on_state()
         self.state_changed.emit()
         return True
+
+    def to_history(self):
+        img = self.export_image()
+        e = self.main._history_add(img, self.title_text.replace("Studio: ", "") or "Studio")
+        if e is None:
+            QMessageBox.information(self, "SnapStudio", tr("The side panel history is turned off in the settings."))
+            return
+        self.main.statusBar().showMessage(tr("Added to the side panel"), 4000)
 
     def load_dialog(self):
         f, _ = QFileDialog.getOpenFileName(self, tr("Load picture..."), self.main.cfg.get("last_dir") or "", imaging.OPEN_FILTER)
