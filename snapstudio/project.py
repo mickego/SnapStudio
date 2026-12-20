@@ -43,7 +43,7 @@ def tab_to_dict(tab, project_path: str) -> dict:
         d.update(type="video", video=os.path.abspath(tab.path), video_rel=rel,
                  size=[tab.info.w, tab.info.h], duration=tab.info.duration,
                  trim=[tab.trim_in, tab.trim_out], t=tab.t,
-                 speed=[list(s) for s in tab.speed_segments],
+                 speed=[list(s) for s in tab.speed_segments], markers=list(getattr(tab, "markers", [])),
                  zooms=[dict(z) for z in tab.zooms])
     else:
         d.update(type="image", image=_png_b64(sc.base_image), size=[sc.base_image.width(), sc.base_image.height()])
@@ -164,6 +164,7 @@ class ProjectMixin:
             t.trim_in = min(max(0.0, d.get("trim", [0, dur])[0]), dur)
             t.trim_out = min(max(t.trim_in, d.get("trim", [0, dur])[1]), dur)
             t.speed_segments = [tuple(s) for s in d.get("speed", [])]
+            t.markers = [float(x) for x in d.get("markers", [])]
             t.zooms = [dict(z) for z in d.get("zooms", [])]
             t.timeline.update()
             t._update_labels()

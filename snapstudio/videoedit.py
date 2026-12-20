@@ -6,9 +6,11 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QProgressDialog,
-                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import imaging, videoengine as ve
+from .i18n import tr
+from . import clipmodel
 from .editor import EditorScene, EditorTab
 from .icons import icon
 from .items import AnnBase, TextItem, item_from_dict
@@ -95,6 +97,7 @@ class TimelineWidget(QWidget):
     context = Signal(object, object)   # item, global pos
 
     RULER = 30
+    CLIPLANE = 28
     LANE = 22
     PAD = 14
     EDGE = 6
@@ -103,8 +106,9 @@ class TimelineWidget(QWidget):
         super().__init__()
         self.tab = tab
         self.setMouseTracking(True)
-        self.setMinimumHeight(self.RULER + self.LANE + 6)
+        self.setMinimumHeight(self.RULER + self.CLIPLANE + self.LANE + 6)
         self._drag = None
+        self._last_clip = None
         self._dirty = False
         self._lanes = []
 
@@ -121,7 +125,7 @@ class TimelineWidget(QWidget):
     def refresh(self):
         self._lanes = self.tab.scene.ann_items()
         self._lanes.sort(key=lambda i: (float(i.props.get("t_start", 0)), i.zValue()))
-        self.setMinimumHeight(self.RULER + max(1, len(self._lanes)) * self.LANE + 8)
+        self.setMinimumHeight(self.TOP + max(1, len(self._lanes)) * self.LANE + 8)
         self.update()
 
     def _span(self, it):
@@ -130,8 +134,12 @@ class TimelineWidget(QWidget):
         te = min(d, float(it.props.get("t_end", d)))
         return ts, max(ts, te)
 
+    @property
+    def TOP(self):
+        return self.RULER + self.CLIPLANE
+
     def _lane_y(self, i):
-        return self.RULER + i * self.LANE
+        return self.TOP + i * self.LANE
 
     def _bar_rect(self, i, it) -> QRectF:
         ts, te = self._span(it)
@@ -152,12 +160,6 @@ class TimelineWidget(QWidget):
                    else (QColor("#3aa0ff") if sp < 1 else QColor("#ff9f43")))
             band = QColor(col); band.setAlpha(45)
             p.fillRect(QRectF(xa, 0, xb - xa, h), band)
-            lab = "cut" if sp <= 0 else f"{sp:.3g}x"
-            f2 = QFont(self.font()); f2.setPixelSize(10); f2.setBold(True); p.setFont(f2)
-            tw = p.fontMetrics().horizontalAdvance(lab) + 8
-            p.setPen(Qt.NoPen); p.setBrush(col)
-            p.drawRoundedRect(QRectF(xa + 2, 2, min(tw, max(10, xb - xa - 4)), 13), 4, 4)
-            p.setPen(QColor("#101010")); p.drawText(QPointF(xa + 6, 12), lab)
             if sp <= 0:                                           # hatch the removed part
                 p.setPen(QPen(QColor(255, 77, 79, 120), 1))
                 x = xa
@@ -196,6 +198,7 @@ class TimelineWidget(QWidget):
             t += step
         p.setPen(QPen(QColor(c["border"]), 1))
         p.drawLine(0, self.RULER - 1, w, self.RULER - 1)
+        self._paint_clips(p, c, w)
         # bars
         for i, it in enumerate(self._lanes):
             r = self._bar_rect(i, it)
@@ -229,7 +232,7 @@ class TimelineWidget(QWidget):
             p.restore()
         if not self._lanes:
             p.setPen(QColor(c["muted"]))
-            p.drawText(QPointF(self.PAD, self.RULER + 17),
+            p.drawText(QPointF(self.PAD, self.TOP + 17),
                        "Draw on the video (text, boxes, arrows, bubbles...) - each item gets its own bar here.")
         # trim shading
         shade = QColor(0, 0, 0, 110 if c["dark"] else 60)
@@ -247,6 +250,48 @@ class TimelineWidget(QWidget):
         p.setPen(Qt.NoPen); p.setBrush(QColor("#ff4d5a"))
         p.drawPolygon(QPolygonF([QPointF(x - 6, 0), QPointF(x + 6, 0), QPointF(x, 10)]))
 
+    # ---- clips between the markers
+    def _clip_color(self, sp):
+        return (QColor("#ff4d4f") if sp <= 0 else QColor("#8d94a8") if abs(sp - 1) < 1e-3
+                else (QColor("#3aa0ff") if sp < 1 else QColor("#ff9f43")))
+
+    def _paint_clips(self, p, c, w):
+        tab = self.tab
+        y0, hh = self.RULER, self.CLIPLANE
+        p.fillRect(0, y0, w, hh, QColor(c["surface2"]))
+        cl = tab.clip_list()
+        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+        for i, (a, b, sp) in enumerate(cl):
+            r = QRectF(self.x_of(a) + 1, y0 + 3, max(2.0, self.x_of(b) - self.x_of(a) - 2), hh - 6)
+            col = self._clip_color(sp)
+            sel = tab.clip_is_selected(a, b)
+            fill = QColor(col); fill.setAlpha(150 if sel else 80)
+            p.setPen(QPen(QColor(c["accent"]), 2.5) if sel else QPen(col.darker(120), 1))
+            p.setBrush(fill)
+            p.drawRoundedRect(r, 5, 5)
+            if sp <= 0:
+                p.save(); p.setClipRect(r); p.setPen(QPen(QColor(255, 77, 79, 150), 1))
+                x = r.left() - r.height()
+                while x < r.right():
+                    p.drawLine(QPointF(x, r.bottom()), QPointF(x + r.height(), r.top())); x += 7
+                p.restore()
+            lab = tr("cut") if sp <= 0 else f"{sp:.3g}x"
+            if r.width() > 62:
+                lab += f"  {b - a:.1f}s"
+            p.setPen(QColor(c["text"]))
+            p.save(); p.setClipRect(r.adjusted(3, 0, -3, 0))
+            p.drawText(QPointF(r.left() + 6, r.center().y() + p.fontMetrics().ascent() / 2 - 1), lab)
+            p.restore()
+        if len(cl) == 1 and not tab.markers:
+            p.setPen(QColor(c["muted"]))
+            f2 = QFont(self.font()); f2.setPixelSize(10); p.setFont(f2)
+            p.drawText(QPointF(self.PAD + 80, y0 + hh / 2 + 4), tr("Press M (or double-click the ruler) to place markers; right-click a clip for speed / cut"))
+        for a, b, _ in cl[1:]:                                     # markers
+            x = self.x_of(a)
+            p.setPen(QPen(QColor("#ffd60a"), 2)); p.drawLine(QPointF(x, y0), QPointF(x, y0 + hh))
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#ffd60a"))
+            p.drawPolygon(QPolygonF([QPointF(x - 5, y0), QPointF(x + 5, y0), QPointF(x, y0 + 8)]))
+
     @staticmethod
     def _label(it) -> str:
         if isinstance(it, TextItem):
@@ -256,9 +301,9 @@ class TimelineWidget(QWidget):
 
     # ---- mouse
     def _hit(self, pos):
-        if pos.y() < self.RULER:
+        if pos.y() < self.TOP:
             return None, None
-        i = int((pos.y() - self.RULER) // self.LANE)
+        i = int((pos.y() - self.TOP) // self.LANE)
         if 0 <= i < len(self._lanes):
             it = self._lanes[i]
             r = self._bar_rect(i, it)
@@ -272,6 +317,26 @@ class TimelineWidget(QWidget):
 
     def mousePressEvent(self, e):
         pos = e.position()
+        in_clips = self.RULER <= pos.y() < self.TOP
+        if e.button() == Qt.RightButton and (in_clips or pos.y() < self.RULER):
+            self.tab.timeline_menu(self.t_of(pos.x()), in_clips, e.globalPosition().toPoint())
+            return
+        if e.button() == Qt.LeftButton and in_clips:
+            tab = self.tab
+            hit = clipmodel.nearest_boundary(tab.speed_segments, tab.markers, self.dur(), self.t_of(pos.x()),
+                                             6 / max(1, self.width() - 2 * self.PAD) * self.dur())
+            if hit is not None:
+                self._drag = ("marker", hit, 0.0, 0.0)
+                tab.clip_sel = []
+                return
+            t = self.t_of(pos.x())
+            cl = tab.clip_list()
+            idx = next((i for i, (a, b, _) in enumerate(cl) if a <= t <= b), None)
+            if idx is not None:
+                tab.click_clip(idx, bool(e.modifiers() & Qt.ControlModifier), bool(e.modifiers() & Qt.ShiftModifier))
+                self.seek.emit(cl[idx][0])
+            self._drag = ("none", None, 0.0, 0.0)
+            return
         if e.button() == Qt.RightButton:
             it, _ = self._hit(pos)
             if it is not None:
@@ -308,12 +373,24 @@ class TimelineWidget(QWidget):
         pos = e.position()
         d = self._drag
         if d is None:
+            if self.RULER <= pos.y() < self.TOP:
+                near = clipmodel.nearest_boundary(self.tab.speed_segments, self.tab.markers, self.dur(), self.t_of(pos.x()),
+                                                  6 / max(1, self.width() - 2 * self.PAD) * self.dur())
+                self.setCursor(Qt.SizeHorCursor if near is not None else Qt.PointingHandCursor)
+                return
             it, part = self._hit(pos)
             self.setCursor(Qt.SizeHorCursor if part in ("start", "end") else
                            (Qt.OpenHandCursor if part == "move" else Qt.ArrowCursor))
             return
         kind = d[0]
         t = self.t_of(pos.x())
+        if kind == "none":
+            return
+        if kind == "marker":
+            new = self.tab.move_marker(d[1], t)
+            self._drag = ("marker", new, 0.0, 0.0)
+            self.update()
+            return
         if kind == "head":
             self.seek.emit(t)
         elif kind in ("in", "out"):
@@ -341,6 +418,13 @@ class TimelineWidget(QWidget):
             self.timing_changed.emit()
             self.update()
 
+    def mouseDoubleClickEvent(self, e):
+        pos = e.position()
+        if e.button() == Qt.LeftButton and pos.y() < self.RULER:
+            self.tab.add_marker_at(self.t_of(pos.x()))
+            return
+        super().mouseDoubleClickEvent(e)
+
     def mouseReleaseEvent(self, e):
         d, self._drag = self._drag, None
         if d and d[0] in ("move", "start", "end") and getattr(self, "_dirty", False):
@@ -357,11 +441,9 @@ class SpeedDialog(QDialog):
         self.duration, self.playhead = duration, playhead
         self.resize(560, 360)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("Give a time range its own speed, or cut it out. Outside the ranges the film plays at normal speed.\n"
-                           "Example: 15-20 s at 0.333x (a third of normal speed), 35-50 s at 2x (twice as fast). "
-                           "Speed \"Cut\" (the lowest value) removes that part from the film."))
+        v.addWidget(QLabel(tr('Give a time range its own speed, or cut it out. Outside the ranges the film plays at normal speed.') + "\n" + tr('Example: 15-20 s at 0.333x (a third of normal speed), 35-50 s at 2x (twice as fast). Speed "Cut" (the lowest value) removes that part from the film.')))
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["From (s)", "To (s)", "Speed"])
+        self.table.setHorizontalHeaderLabels([tr("From (s)"), tr("To (s)"), tr("Speed")])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setVisible(False)
         v.addWidget(self.table, 1)
@@ -389,7 +471,7 @@ class SpeedDialog(QDialog):
                                                      (sp, 0.0, 20, 3, " x"))):
             s = QDoubleSpinBox(); s.setRange(lo, hi); s.setDecimals(dec); s.setSuffix(suf)
             if c == 2:
-                s.setSpecialValueText("Cut (remove)")
+                s.setSpecialValueText(tr("Cut (remove)"))
                 s.setMinimum(0.0)
             s.setSingleStep(0.25 if c == 2 else 0.5); s.setValue(val)
             s.valueChanged.connect(self._upd)
@@ -427,6 +509,85 @@ class SpeedDialog(QDialog):
         self.accept()
 
 
+class ClipsDialog(QDialog):
+    """Length and speed for every selected clip, and the transition between them."""
+
+    def __init__(self, clips, fps, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Make a video of the selected clips"))
+        self.resize(640, 440)
+        self.clips = clips
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel(tr("The clips play in time order. Length = how much of the clip is used (from its start). "
+                              "Speed can be chosen from the list or typed, e.g. 0.25, 0.5, 1, 1.25, 1.5, 2.")))
+        self.table = QTableWidget(len(clips), 4)
+        self.table.setHorizontalHeaderLabels([tr("Clip"), tr("Length (s)"), tr("Speed"), tr("Result")])
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 160); self.table.setColumnWidth(1, 110); self.table.setColumnWidth(2, 120)
+        self.len_w, self.spd_w, self.res_w = [], [], []
+        for r, (a, b, sp) in enumerate(clips):
+            self.table.setItem(r, 0, QTableWidgetItem(f"{r + 1}:  {fmt_t(a)} - {fmt_t(b)}"))
+            ls = QDoubleSpinBox(); ls.setRange(0.1, max(0.1, b - a)); ls.setDecimals(2); ls.setSingleStep(0.5)
+            ls.setValue(b - a); ls.setSuffix(" s")
+            cb = QComboBox(); cb.setEditable(True)
+            for x in clipmodel.SPEEDS:
+                cb.addItem(f"{x:g}x", x)
+            cb.setCurrentText(f"{(sp if sp > 0 else 1.0):g}x")
+            res = QLabel("")
+            ls.valueChanged.connect(self._upd); cb.editTextChanged.connect(self._upd)
+            self.table.setCellWidget(r, 1, ls); self.table.setCellWidget(r, 2, cb); self.table.setCellWidget(r, 3, res)
+            self.len_w.append(ls); self.spd_w.append(cb); self.res_w.append(res)
+        v.addWidget(self.table, 1)
+        f = QFormLayout()
+        self.join = QComboBox()
+        for lbl, val in ((tr("Hard cut"), "none"), (tr("Dissolve (soft blend)"), "dissolve"),
+                         (tr("Flash (white)"), "flash"), (tr("Fade in from black"), "black")):
+            self.join.addItem(lbl, val)
+        self.join.setCurrentIndex(1)
+        self.jdur = QDoubleSpinBox(); self.jdur.setRange(0.1, 3.0); self.jdur.setSingleStep(0.1); self.jdur.setDecimals(1)
+        self.jdur.setValue(0.5); self.jdur.setSuffix(" s")
+        self.join.currentIndexChanged.connect(lambda *_: self.jdur.setEnabled(self.join.currentData() != "none"))
+        f.addRow(tr("Between the clips:"), self.join); f.addRow(tr("Transition length:"), self.jdur)
+        self.total = QLabel("")
+        f.addRow(tr("Total length:"), self.total)
+        v.addLayout(f)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText(tr("Continue to export..."))
+        bb.accepted.connect(self._ok); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self._upd()
+
+    @staticmethod
+    def _speed_of(cb):
+        try:
+            return min(20.0, max(0.05, float(cb.currentText().lower().replace("x", "").replace(",", ".").strip())))
+        except ValueError:
+            return None
+
+    def _upd(self, *_):
+        tot = 0.0
+        for ls, cb, res in zip(self.len_w, self.spd_w, self.res_w):
+            sp = self._speed_of(cb)
+            if sp is None:
+                res.setText("?")
+                continue
+            o = ls.value() / sp
+            tot += o
+            res.setText(f"{o:.1f} s")
+        self.total.setText(f"{tot:.1f} s")
+
+    def _ok(self):
+        if any(self._speed_of(cb) is None for cb in self.spd_w):
+            QMessageBox.warning(self, self.windowTitle(), tr("Check the speed values."))
+            return
+        self.accept()
+
+    def values(self):
+        chosen = [(a, b, ls.value(), self._speed_of(cb)) for (a, b, _), ls, cb in zip(self.clips, self.len_w, self.spd_w)]
+        return chosen, self.join.currentData(), self.jdur.value()
+
+
 # ============================================================================== export dialog
 class ExportVideoDialog(QDialog):
     def __init__(self, info: ve.VideoInfo, t_in: float, t_out: float, segments=(), parent=None):
@@ -452,7 +613,7 @@ class ExportVideoDialog(QDialog):
         self.newlen.setSuffix(" s"); self.newlen.setValue(max(0.5, t_out - t_in))
         self.smooth = QCheckBox("Smooth slow motion (interpolate frames - slower export)")
         self._src = max(0.05, t_out - t_in)
-        f.addRow("Base speed:" if segments else "Speed:", self.speed)
+        f.addRow(tr("Base speed:") if segments else tr("Speed:"), self.speed)
         f.addRow("New length:", self.newlen)
         self.newlen.setEnabled(not segments)
         self.outlen = QLabel("")
@@ -460,7 +621,7 @@ class ExportVideoDialog(QDialog):
         self.speed.valueChanged.connect(self._speed_changed)
         self.newlen.valueChanged.connect(self._len_changed)
         self.join = QComboBox()
-        self.join.addItems(["Hard cut", "Dissolve (soft blend)", "Flash (white)", "Fade in from black"])
+        self.join.addItems([tr("Hard cut"), tr("Dissolve (soft blend)"), tr("Flash (white)"), tr("Fade in from black")])
         self.join_dur = QDoubleSpinBox(); self.join_dur.setRange(0.1, 3.0); self.join_dur.setSingleStep(0.1)
         self.join_dur.setDecimals(1); self.join_dur.setValue(0.4); self.join_dur.setSuffix(" s")
         has_cut = any(s[2] <= 0 for s in segments)
@@ -470,8 +631,8 @@ class ExportVideoDialog(QDialog):
         f.addRow("Transition length:", self.join_dur)
         f.addRow("GIF speed:", self.gfps)
         f.addRow("GIF size:", self.gw)
-        f.addRow(QLabel(f"Range: {fmt_t(t_in)} - {fmt_t(t_out)}  ({t_out - t_in:.1f} s) of {info.w} x {info.h}"
-                        + (f"\n{len(segments)} speed range(s) set" if segments else "")))
+        f.addRow(QLabel(f"{tr('Range:')} {fmt_t(t_in)} - {fmt_t(t_out)}  ({t_out - t_in:.1f} s)  {info.w} x {info.h}"
+                        + (f"\n{len(segments)} " + tr("speed range(s) set") if segments else "")))
         f.addRow("Result:", self.outlen)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Export")
@@ -544,6 +705,9 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self._play_start = 0.0
         self._exporting = False
         self.speed_segments = []
+        self.markers = []            # extra boundaries between clips (times, seconds)
+        self.clip_sel = []           # selected clips as (from, to)
+        self._clip_anchor = None
         self.zooms = []
         self._cam_on = False
         self.scene.on_time = self._apply_camera
@@ -577,7 +741,8 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.scene.selectionChanged.connect(self._selection_changed)
         self.state_changed.connect(self._after_state)
         for key, fn in ((",", lambda: self.step_frames(-1)), (".", lambda: self.step_frames(1)),
-                        ("K", self.toggle_play), ("[", self.set_in_here), ("]", self.set_out_here)):
+                        ("K", self.toggle_play), ("[", self.set_in_here), ("]", self.set_out_here),
+                        ("M", self.add_marker_here), ("X", self.toggle_cut_selected), ("Shift+M", self.remove_marker_near)):
             sc = QShortcut(QKeySequence(key), self); sc.setContext(Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
         self._refresh_timeline()
@@ -622,6 +787,13 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.chk_zoom.setChecked(True)
         self.chk_zoom.setToolTip("Let the editor view follow the zoom while you play or scrub")
         self.chk_zoom.toggled.connect(lambda _: self._apply_camera(self.t))
+        self.b_marker = QPushButton("＋ Marker  M")
+        self.b_marker.setToolTip("Place a marker at the playhead. The markers divide the film into clips: click a clip on the "
+                                 "timeline, right-click it to cut it out or change its speed. Ctrl/Shift+click selects several.")
+        self.b_marker.clicked.connect(self.add_marker_here)
+        self.b_gen = QPushButton("Video from clips...")
+        self.b_gen.setToolTip("Make a new video of the selected clips: choose the length, speed and transition for each clip")
+        self.b_gen.clicked.connect(self.generate_from_clips)
         self.b_speed = QPushButton("Speed / cut...")
         self.b_speed.setToolTip("Slow motion / fast forward for parts of the film")
         self.b_speed.clicked.connect(self.edit_speed)
@@ -635,7 +807,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                   self.lbl_trim):
             h.addWidget(x)
         h.addStretch(1)
-        h.addWidget(self.b_hide); h.addWidget(self.chk_sound); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_parts); h.addWidget(self.b_export)
+        h.addWidget(self.b_hide); h.addWidget(self.chk_sound); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_marker); h.addWidget(self.b_gen); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_parts); h.addWidget(self.b_export)
         return w
 
     def _build_timing_panel(self) -> QWidget:
@@ -785,9 +957,140 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.pause()
         d = SpeedDialog(self.speed_segments, self.info.duration, self.t, self.trim_in, self.trim_out, self)
         if d.exec() == QDialog.Accepted:
-            self.speed_segments = d.values()
+            self.speed_segments = clipmodel.normalize(d.values())
+            self.clip_sel = []
             self.timeline.update()
             self._update_labels()
+
+    # ---- markers and clips
+    def clip_list(self):
+        return clipmodel.clips(self.speed_segments, self.markers, self.info.duration)
+
+    def clip_is_selected(self, a, b) -> bool:
+        m = (a + b) / 2
+        return any(x - 1e-6 <= m <= y + 1e-6 for x, y in self.clip_sel)
+
+    def selected_clips(self):
+        return [c for c in self.clip_list() if self.clip_is_selected(c[0], c[1])]
+
+    def _clips_changed(self):
+        self.timeline.update()
+        self._update_labels()
+
+    def click_clip(self, idx, ctrl=False, shift=False):
+        cl = self.clip_list()
+        a, b, _ = cl[idx]
+        if shift and self._clip_anchor is not None:
+            lo, hi = sorted((self._clip_anchor, idx))
+            self.clip_sel = [(cl[i][0], cl[i][1]) for i in range(lo, hi + 1)]
+        elif ctrl:
+            if self.clip_is_selected(a, b):
+                self.clip_sel = [r for r in self.clip_sel if not (r[0] - 1e-6 <= (a + b) / 2 <= r[1] + 1e-6)]
+            else:
+                self.clip_sel = self.clip_sel + [(a, b)]
+            self._clip_anchor = idx
+        else:
+            self.clip_sel = [(a, b)]
+            self._clip_anchor = idx
+        self.timeline.update()
+
+    def add_marker_here(self):
+        self.add_marker_at(self.t)
+
+    def add_marker_at(self, t):
+        self.markers, ok = clipmodel.add_marker(self.markers, t, self.info.duration)
+        if ok:
+            self._clips_changed()
+        else:
+            self.status.emit("A marker is already here (or too close to the start/end).")
+
+    def move_marker(self, old, new):
+        self.speed_segments, self.markers, n = clipmodel.move_boundary(self.speed_segments, self.markers,
+                                                                        self.info.duration, old, new)
+        self._clips_changed()
+        return n
+
+    def remove_marker_near(self):
+        p = clipmodel.nearest_boundary(self.speed_segments, self.markers, self.info.duration, self.t, 1e9)
+        if p is not None:
+            self.remove_marker_at(p)
+
+    def remove_marker_at(self, t):
+        self.speed_segments, self.markers = clipmodel.remove_boundary(self.speed_segments, self.markers,
+                                                                      self.info.duration, t)
+        self.clip_sel = []
+        self._clips_changed()
+
+    def set_clips_speed(self, clips, speed):
+        for a, b, _ in clips:
+            self.speed_segments = clipmodel.set_speed(self.speed_segments, a, b, speed)
+        self._clips_changed()
+
+    def toggle_cut_selected(self):
+        sel = self.selected_clips()
+        if not sel:
+            self.status.emit("Click a clip on the timeline first.")
+            return
+        cutting = any(c[2] > 0 for c in sel)
+        self.set_clips_speed(sel, 0.0 if cutting else 1.0)
+
+    def timeline_menu(self, t, in_clips, gpos):
+        m = QMenu(self)
+        cl = self.clip_list()
+        idx = next((i for i, (a, b, _) in enumerate(cl) if a <= t <= b), None)
+        m.addAction(tr("Add marker here"), lambda: self.add_marker_at(t))
+        m.addAction(tr("Add marker at the playhead  (M)"), self.add_marker_here)
+        if in_clips and idx is not None:
+            a, b, sp = cl[idx]
+            if not self.clip_is_selected(a, b):
+                self.click_clip(idx)
+            sel = self.selected_clips()
+            m.addSeparator()
+            sm = m.addMenu(tr("Speed of the selected clip(s)"))
+            for v in clipmodel.SPEEDS:
+                sm.addAction(f"{v:g}x", lambda v=v: self.set_clips_speed(self.selected_clips(), v))
+            sm.addSeparator()
+            sm.addAction(tr("Other..."), self._ask_speed)
+            m.addAction(tr("Cut out (remove)  X"), lambda: self.set_clips_speed(self.selected_clips(), 0.0))
+            m.addAction(tr("Keep at normal speed"), lambda: self.set_clips_speed(self.selected_clips(), 1.0))
+            m.addSeparator()
+            m.addAction(tr("Select all clips"), lambda: self._select_all_clips())
+            m.addAction(tr("Select none"), lambda: (setattr(self, "clip_sel", []), self.timeline.update()))
+            m.addAction(tr("Make a video of the selected clips..."), self.generate_from_clips)
+            if idx > 0:
+                m.addSeparator()
+                m.addAction(tr("Remove the marker before this clip"), lambda: self.remove_marker_at(cl[idx][0]))
+        else:
+            near = clipmodel.nearest_boundary(self.speed_segments, self.markers, self.info.duration, t,
+                                              8 / max(1, self.timeline.width()) * self.info.duration)
+            if near is not None:
+                m.addAction(tr("Remove this marker"), lambda: self.remove_marker_at(near))
+        m.exec(gpos)
+
+    def _select_all_clips(self):
+        self.clip_sel = [(a, b) for a, b, _ in self.clip_list()]
+        self.timeline.update()
+
+    def _ask_speed(self):
+        v, ok = QInputDialog.getDouble(self, tr("Speed"), tr("Speed (1 = normal, 0.5 = half, 2 = twice as fast):"),
+                                       1.0, 0.05, 20.0, 3)
+        if ok:
+            self.set_clips_speed(self.selected_clips(), v)
+
+    def generate_from_clips(self):
+        self.pause()
+        sel = self.selected_clips()
+        if not sel:
+            QMessageBox.information(self, tr("Video from clips"),
+                                    tr("Select the clips first: place markers (M), then click a clip on the timeline. Ctrl+click or Shift+click selects several."))
+            return
+        d = ClipsDialog(sel, self.info.fps, self)
+        if d.exec() != QDialog.Accepted:
+            return
+        chosen, join, jdur = d.values()
+        t_in, t_out, segs = clipmodel.selection_segments(chosen, self.info.duration, self.info.fps, join)
+        self.export_dialog(segments=segs, t_range=(t_in, t_out), join=(join, jdur),
+                           suffix="_clips")
 
     # ---- trim
     def set_in_here(self):
@@ -931,13 +1234,18 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                            imaging.EXT_TO_FMT.get(ext, "PNG"), 90)
 
     # ---- export
-    def export_dialog(self, path: str | None = None) -> bool:
+    def export_dialog(self, path: str | None = None, segments=None, t_range=None, join=None, suffix="_edited") -> bool:
         self.pause()
-        d = ExportVideoDialog(self.info, self.trim_in, self.trim_out, self.speed_segments, self)
+        segs = self.speed_segments if segments is None else segments
+        t_in, t_out = t_range if t_range else (self.trim_in, self.trim_out)
+        d = ExportVideoDialog(self.info, t_in, t_out, segs, self)
+        if join:
+            d.join.setCurrentIndex(("none", "dissolve", "flash", "black").index(join[0]))
+            d.join_dur.setValue(join[1])
         if d.exec() != QDialog.Accepted:
             return False
-        opts = d.options(self.info, self.trim_in, self.trim_out)
-        base = os.path.splitext(self.path)[0] + "_edited." + d.extension()
+        opts = d.options(self.info, t_in, t_out)
+        base = os.path.splitext(self.path)[0] + suffix + "." + d.extension()
         out, _ = QFileDialog.getSaveFileName(self, "Export video", path or base,
                                              f"{d.extension().upper()} (*.{d.extension()})")
         if not out:

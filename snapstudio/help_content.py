@@ -80,7 +80,13 @@ Drag the small squares afterwards to reshape. Polygons can be filled.</li>
 <h2>Copy objects between tabs</h2>
 <p>Select objects, press <b>Ctrl+Shift+C</b>, go to another image or video tab and press <b>Ctrl+Shift+V</b>.
 Works between images and videos (timing is kept video to video).</p>"""),
-("record", "Screen recording with sound", """<h2>Recording</h2>
+("record", "Screen recording with sound", """<h2>Markers, clips and "Video from clips"</h2>
+<p>Press <b>M</b> (or <b>double-click the ruler</b>, or the <b>＋ Marker</b> button) to place a marker at the playhead. The markers divide the film into <b>clips</b> shown in a row under the ruler. Drag a marker to move it; right-click it to remove it (Shift+M removes the nearest one).</p>
+<p><b>Click a clip</b> to select it (Ctrl+click adds, Shift+click selects a range). <b>Right-click</b> the clip: set its speed (0.25x, 0.5x, 0.75x, 1x, 1.25x, 1.5x, 2x, 3x, 4x, 8x or any value) or <b>cut it out</b> (also key <b>X</b>). Cut-out clips are red and left out of the exported video.</p>
+<p><b>Video from clips...</b> makes a new video of just the selected clips: for each clip you choose how many seconds to use and its speed, and you choose the transition between the clips (hard cut, dissolve, flash, black) and how long it lasts. Then pick format and file name as usual.</p>
+<h2>Quick clips and clip series</h2>
+<p><b>Ctrl+Shift+F7</b> records a short MP4 clip (length in Settings &gt; Recording) of the same area as last time and saves it - the editor is never opened. Use Capture &gt; <b>Quick video clip - choose a new area</b> to pick another area. In <b>Automatic series</b> choose <b>Video clips</b> to record a clip of a set length every N seconds.</p>
+<h2>Recording</h2>
 <p><b>Pause:</b> click <b>⏸ Pause</b> on the recording bar (or press Ctrl+Shift+F10) to skip a stretch where nothing interesting happens. Click <b>▶ Resume</b> and recording continues in the same area; the pause is cut out of the picture and the sound, so there is no gap in the video.</p>
 <p>Capture &gt; Record region as MP4 (or the record hotkey). In <b>Settings &gt; Recording</b> you can switch on:</p>
 <ul><li><b>System sound</b> (what you hear) and/or <b>microphone</b> - needs the optional package <code>soundcard</code> (<code>pip install soundcard</code>).</li>
@@ -192,7 +198,13 @@ Dra i de små rutorna efteråt för att forma om. Polygoner kan fyllas.</li>
 <h2>Kopiera objekt mellan flikar</h2>
 <p>Markera objekt, tryck <b>Ctrl+Shift+C</b>, gå till en annan bild- eller videoflik och tryck <b>Ctrl+Shift+V</b>.
 Fungerar mellan bilder och videor (tider behålls från video till video).</p>"""),
-("record", "Skärminspelning med ljud", """<h2>Inspelning</h2>
+("record", "Skärminspelning med ljud", """<h2>Markörer, klipp och "Video av klipp"</h2>
+<p>Tryck <b>M</b> (eller <b>dubbelklicka på linjalen</b>, eller knappen <b>＋ Markör</b>) för att sätta en markör vid uppspelningsmarkören. Markörerna delar filmen i <b>klipp</b> som visas i en rad under linjalen. Dra en markör för att flytta den; högerklicka för att ta bort den (Shift+M tar bort närmaste).</p>
+<p><b>Klicka på ett klipp</b> för att markera det (Ctrl+klick lägger till, Shift+klick markerar ett intervall). <b>Högerklicka</b> på klippet: välj fart (0,25x, 0,5x, 0,75x, 1x, 1,25x, 1,5x, 2x, 3x, 4x, 8x eller valfritt värde) eller <b>klipp bort det</b> (även tangent <b>X</b>). Bortklippta klipp är röda och kommer inte med i den exporterade videon.</p>
+<p><b>Video av klipp...</b> gör en ny video av bara de markerade klippen: för varje klipp väljer du hur många sekunder som används och farten, och du väljer övergång mellan klippen (hård skarv, toning, blixt, svart) och hur lång den är. Välj sedan format och filnamn som vanligt.</p>
+<h2>Snabbklipp och klippserier</h2>
+<p><b>Ctrl+Shift+F7</b> spelar in ett kort MP4-klipp (längd under Inställningar &gt; Inspelning) av samma område som senast och sparar det - editorn öppnas aldrig. Använd Fånga &gt; <b>Snabbt videoklipp - välj nytt område</b> för att välja ett annat område. I <b>Automatisk serie</b> kan du välja <b>Videoklipp</b> för att spela in ett klipp av vald längd var N:e sekund.</p>
+<h2>Inspelning</h2>
 <p><b>Paus:</b> klicka på <b>⏸ Paus</b> i inspelningsfältet (eller tryck Ctrl+Shift+F10) för att hoppa över en stund där inget intressant händer. Klicka <b>▶ Fortsätt</b> så fortsätter inspelningen på samma yta; pausen klipps bort ur både bild och ljud, så videon får inget hack.</p>
 <p>Fånga &gt; Spela in område som MP4 (eller inspelningstangenten). Under <b>Inställningar &gt; Inspelning</b> kan du slå på:</p>
 <ul><li><b>Systemljud</b> (det du hör) och/eller <b>mikrofon</b> - kräver det valfria paketet <code>soundcard</code> (<code>pip install soundcard</code>).</li>

@@ -14,7 +14,7 @@ from .dialogs_extra import (MaskDialog, MergeDialog, RegionsDialog, SeriesDialog
 from .history import HistoryDock, HistoryStore, TextIndexer
 from .jobs import Job
 from .recorder import Recorder
-from .series import SeriesCapturer
+from .series import ClipSeries, SeriesCapturer
 from .widgets import RecordBar, Toast
 
 PURPOSES = {
@@ -75,6 +75,9 @@ class FeaturesMixin:
         self.a_rec_gif = A("Record region as GIF", lambda: self.toggle_record("gif"))
         self.a_rec_mp4 = A("Record region as MP4", lambda: self.toggle_record("mp4"))
         self.a_rec_stop = A("Stop recording", lambda: self.recorder and self.recorder.stop())
+        self.a_clip = A("Quick video clip (no editor)", self.quick_clip,
+                        tip="Records a short MP4 clip of the same area as last time and saves it - nothing is opened")
+        self.a_clip_new = A("Quick video clip - choose a new area", lambda: self.quick_clip(True))
         self.a_rec_pause = A("Pause / resume recording", lambda: self.recorder and self.recorder.toggle_pause(),
                              tip="Pause the recording and carry on later with the same recording area; the pause is not in the video")
         self.a_series = A("Start / stop automatic series...", self.toggle_series)
@@ -94,7 +97,7 @@ class FeaturesMixin:
         self.saved_menu.aboutToShow.connect(lambda: self._fill_saved(self.saved_menu))
         m.addAction(self.a_regions)
         m.addSeparator()
-        m.addActions([self.a_rec_gif, self.a_rec_mp4, self.a_rec_pause, self.a_rec_stop, self.a_series])
+        m.addActions([self.a_rec_gif, self.a_rec_mp4, self.a_clip, self.a_clip_new, self.a_rec_pause, self.a_rec_stop, self.a_series])
         m = self._menu("Image")
         m.addSeparator()
         m.addActions([self.a_mask, self.a_translate, self.a_effects])
@@ -171,6 +174,8 @@ class FeaturesMixin:
     def dispatch_hotkey(self, name):
         if name == "record":
             self.toggle_record()
+        elif name == "clip":
+            self.quick_clip()
         elif name == "record_pause":
             if self.recorder is not None and self.recorder.active:
                 self.recorder.toggle_pause()
@@ -387,18 +392,37 @@ class FeaturesMixin:
             self.restart_hotkeys()
 
     # ------------------------------------------------------------------ recording
-    def toggle_record(self, fmt=None):
+    def toggle_record(self, fmt=None, seconds=None):
         if self.recorder is not None and self.recorder.active:
             self.recorder.stop()
             return
         self._pending_fmt = fmt
+        self._pending_secs = seconds
         self._pick_rect(self._begin_record)
+
+    def quick_clip(self, new_area=False):
+        """Hotkey: records a clip of N seconds (Settings > Recording) of the same area as last time and saves it.
+        Nothing is opened - the editor is not loaded."""
+        if self.recorder is not None and self.recorder.active:
+            self.recorder.stop()
+            return
+        self._pending_fmt = "mp4"
+        self._pending_secs = float(self.cfg.get("record.clip_seconds") or 10)
+        last = getattr(self, "_last_clip_rect", None)
+        if last is not None and not new_area:
+            self._begin_record(QRect(last))
+        else:
+            self._pick_rect(self._begin_record)
 
     def _begin_record(self, rect: QRect):
         rc = self.cfg.get("record")
         fmt = self._pending_fmt or rc["format"]
+        secs = getattr(self, "_pending_secs", None)
+        self._pending_secs = None
+        if secs:
+            self._last_clip_rect = QRect(rect)
         path = self.make_filename("mp4" if fmt == "mp4" else "gif")
-        rec = Recorder(rect, path, fmt, rc["fps"], rc["max_seconds"] if fmt == "gif" else rc.get("max_seconds_mp4", 0), rc["gif_width"], self, opts=rc)
+        rec = Recorder(rect, path, fmt, rc["fps"], secs or (rc["max_seconds"] if fmt == "gif" else rc.get("max_seconds_mp4", 0)), rc["gif_width"], self, opts=rc)
         rec.finished.connect(self._rec_done)
         rec.tick.connect(self._rec_tick)
         try:
@@ -464,6 +488,14 @@ class FeaturesMixin:
     def _start_series(self, rect):
         sc = self.cfg.get("series")
         folder = sc["folder"] or os.path.join(self.cfg.get("save_dir"), "Series")
+        if sc.get("mode") == "clips":
+            self.series = ClipSeries(rect, sc["interval"], sc.get("clip_seconds", 5), folder, self.cfg.get("record"), sc["max"], self)
+            self.series.saved.connect(lambda p, n: (self.statusBar().showMessage(f"Series: {n} clips ({os.path.basename(p)})", 4000),
+                                                    self.tray.setToolTip(f"Series running: {n} clips")))
+            self.series.finished.connect(lambda m: (self.tray.setToolTip("SnapStudio"), self._notify("Series", m + f"\n{folder}")))
+            self.series.start()
+            self._notify("Series started", f"A {sc.get('clip_seconds', 5):g} s clip every {sc['interval']:g} s to {folder}. Use the series hotkey or tray menu to stop.")
+            return
         self.series = SeriesCapturer(rect, sc["interval"], folder, self.cfg.get("format"), self.cfg.get("jpeg_quality"),
                                      sc["on_change"], sc["threshold"], sc["max"], self)
         self.series.saved.connect(lambda p, n: (self.statusBar().showMessage(f"Series: {n} images ({os.path.basename(p)})", 4000),

@@ -66,3 +66,70 @@ class SeriesCapturer(QObject):
                 self.stop("Series complete.")
         except Exception as e:  # noqa
             self.stop(f"Series stopped: {e}.")
+
+
+class ClipSeries(QObject):
+    """Every `interval` seconds a short MP4 clip of `clip_seconds` is recorded (no editor, no clicks)."""
+    saved = Signal(str, int)
+    finished = Signal(str)
+
+    def __init__(self, rect: QRect | None, interval: float, clip_seconds: float, folder: str, rec_opts: dict,
+                 max_count=0, parent=None):
+        super().__init__(parent)
+        self.rect, self.folder, self.opts = rect, folder, dict(rec_opts or {})
+        self.clip_seconds = max(1.0, min(float(clip_seconds), max(1.0, interval - 0.5)))
+        self.max_count = max_count
+        self.timer = QTimer(self)
+        self.timer.setInterval(max(1500, int(interval * 1000)))
+        self.timer.timeout.connect(self.tick)
+        self.n = 0
+        self.done = 0
+        self.rec = None
+        self._stopping = False
+        os.makedirs(folder, exist_ok=True)
+
+    def start(self):
+        self.timer.start()
+        self.tick()
+
+    def running(self):
+        return self.timer.isActive()
+
+    def tick(self):
+        if self.rec is not None and self.rec.active:
+            return                                   # the previous clip is still being recorded
+        from .recorder import Recorder
+        import datetime
+        rect = self.rect
+        if rect is None:
+            shots = grab_all()
+            rect = union_rect(shots)
+        self.n += 1
+        name = datetime.datetime.now().strftime("clip_%Y-%m-%d_%H-%M-%S") + f"_{self.n:04d}.mp4"
+        o = dict(self.opts)
+        o.update(clicks=False, keys=False, keys_all=False, autozoom_log=False, audio_mic=False, audio_sys=False)
+        rec = Recorder(rect, os.path.join(self.folder, name), "mp4", o.get("fps", 10) or 10, self.clip_seconds, 800, self, opts=o)
+        rec.finished.connect(self._clip_done)
+        if not rec.start():
+            self.stop("Could not record a clip.")
+            return
+        self.rec = rec
+        if self.max_count and self.n >= self.max_count:
+            self.timer.stop()                        # the last clip is recorded; finish when it has been saved
+            self._stopping = True
+
+    def _clip_done(self, path, msg):
+        if path:
+            self.done += 1
+            self.saved.emit(path, self.done)
+        if self._stopping and (self.rec is None or not self.rec.active):
+            self._stopping = False
+            self.finished.emit(f"Series complete. {self.done} clips saved.")
+
+    def stop(self, msg="Series stopped."):
+        was = self.timer.isActive() or self._stopping
+        self.timer.stop()
+        if self.rec is not None and self.rec.active:
+            self.rec.stop("Series stopped.")
+        if was:
+            self.finished.emit(f"{msg} {self.n} clips recorded.")

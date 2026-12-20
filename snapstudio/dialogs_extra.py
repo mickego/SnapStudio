@@ -81,6 +81,7 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     f.addRow("Recording format:", b.combo("record.format", [("gif", "Animated GIF"), ("mp4", "MP4 video")]))
     f.addRow("Frames per second:", b.spin("record.fps", 1, 30))
     f.addRow("Max length (GIF):", b.spin("record.max_seconds", 3, 3600, " s"))
+    f.addRow("Quick clip length (hotkey):", b.spin("record.clip_seconds", 1, 600, " s"))
     f.addRow("Max length (MP4, 0 = no limit):", b.spin("record.max_seconds_mp4", 0, 86400, " s"))
     f.addRow("GIF max width:", b.spin("record.gif_width", 200, 3000, " px"))
     from . import recaudio
@@ -94,7 +95,6 @@ def build_extra_tabs(tabs: QTabWidget, cfg) -> Binder:
     if not recaudio.available():
         f.addRow(QLabel("Sound needs the optional package 'soundcard':  pip install soundcard"))
     else:
-        from PySide6.QtWidgets import QPushButton
         bt = QPushButton("Test sound (3 s) - play something now")
         bt.setToolTip("Listens to every output and microphone for 3 seconds and shows which one picked up sound")
 
@@ -303,7 +303,9 @@ class SeriesDialog(QDialog):
         for r in cfg.get("regions", []):
             opts.append(("saved:" + r["name"], "Saved: " + r["name"]))
         f.addRow("Area:", self.b.combo("series.source", opts))
-        f.addRow("Interval:", self.b.dspin("series.interval", 0.2, 86400, 0.5))
+        f.addRow("Capture:", self.b.combo("series.mode", [("images", "Pictures"), ("clips", "Video clips (MP4)")]))
+        f.addRow("Clip length (video clips):", self.b.dspin("series.clip_seconds", 1, 600, 1))
+        f.addRow("Interval (video clips: time between the clip starts):", self.b.dspin("series.interval", 0.2, 86400, 0.5))
         f.addRow(self.b.check("series.on_change", "Only save when the picture changes"))
         f.addRow("Sensitivity (lower = more sensitive):", self.b.dspin("series.threshold", 0.1, 50, 0.5))
         f.addRow("Stop after (0 = never):", self.b.spin("series.max", 0, 100000, " images"))

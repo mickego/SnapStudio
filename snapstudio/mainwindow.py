@@ -122,7 +122,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         hk = self.cfg.get("hotkeys")
         chip = lambda k: (f"<span style='background:{c['surface3']}; color:{c['text']};'>&nbsp;{k}&nbsp;</span>")
         parts = [f"{chip(hk[k])}&nbsp;{HOTKEY_LABELS[k].lower()}" for k in
-                 ("region", "quick_region", "repeat", "fullscreen", "window", "ocr", "record", "record_pause") if hk.get(k)]
+                 ("region", "quick_region", "repeat", "fullscreen", "window", "ocr", "record", "clip", "record_pause") if hk.get(k)]
         self.hint.setText("&nbsp;&nbsp;&nbsp;&nbsp;".join(parts) +
                           "<br><br>You can also drop or paste (Ctrl+V) images here.")
         self.hint.setTextFormat(Qt.RichText)
@@ -470,7 +470,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         sm = menu.addMenu("Saved regions")
         sm.aboutToShow.connect(lambda: self._fill_saved(sm))
         menu.addSeparator()
-        menu.addActions([self.a_rec_gif, self.a_rec_mp4, self.a_rec_pause, self.a_rec_stop, self.a_series])
+        menu.addActions([self.a_rec_gif, self.a_rec_mp4, self.a_clip, self.a_clip_new, self.a_rec_pause, self.a_rec_stop, self.a_series])
         menu.addSeparator()
         sh = QAction("Show editor", self); sh.triggered.connect(self.show_front)
         menu.addAction(sh); menu.addAction(self.a_settings)
