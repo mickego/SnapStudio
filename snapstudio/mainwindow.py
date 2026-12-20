@@ -195,6 +195,10 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.a_send = {k: A(lbl, lambda k=k: self.send_to(k), None, "copy", tip="Puts the picture into " + lbl.split(" ")[-1] + " (Windows; the program must be installed)")
                        for k, lbl in (("word", "Send to Word"), ("powerpoint", "Send to PowerPoint"),
                                       ("excel", "Send to Excel"), ("outlook", "Send to Outlook (new e-mail)"))}
+        self.a_studio = A("Image Studio (edit any picture)...", self.open_studio, None, "copy",
+                          tip="A tab where you load any picture and edit it: sliders, crop, size, export, and the AI functions")
+        self.a_studio_cur = A("Open this picture in Image Studio", self.studio_from_current, None, "copy",
+                              tip="Copies the picture of the current tab into a new Image Studio tab")
         self.a_slide = A("Slideshow / film from pictures...", lambda: self.slideshow(), None, "copy",
                          tip="Make a video from a number of pictures (files, open tabs, history): time per picture, transition, zoom, music")
         self.a_combine = A("Combine images / PDF...", self.combine_images, None, "copy",
@@ -258,6 +262,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         sm.addActions(list(self.a_send.values()))
         m.addAction(self.a_combine)
         m.addAction(self.a_slide)
+        m.addAction(self.a_studio)
+        m.addAction(self.a_studio_cur)
         m.addSeparator()
         m.addActions([self.a_close, self.a_quit])
         m = mb.addMenu("&Edit")
@@ -739,6 +745,32 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         files, _ = QFileDialog.getOpenFileNames(self, "Open images", start, imaging.OPEN_FILTER + ";;SnapStudio project (*" + PROJ_EXT + ")")
         for f in files:
             self.open_path(f)
+
+    def open_studio(self, path=None, image=None, title=None):
+        """New 'Image Studio' tab. With no picture given, asks for a file."""
+        from .studio import StudioTab
+        if image is None:
+            if not path:
+                start = self.cfg.get("last_dir") or self.cfg.get("save_dir") or ""
+                path, _ = QFileDialog.getOpenFileName(self, "Image Studio - load a picture", start, imaging.OPEN_FILTER)
+                if not path:
+                    return None
+            image = QImage(path)
+            if image.isNull():
+                QMessageBox.warning(self, "Image Studio", f"Could not open the picture:\n{path}")
+                return None
+            self.cfg.set("last_dir", os.path.dirname(path))
+        title = title or ("Studio: " + (os.path.basename(path) if path else f"{self.counter}"))
+        t = StudioTab(image, title, path, self.tool_props, self)
+        self.new_tab(None, title, None, tab=t)
+        self.show_front()
+        return t
+
+    def studio_from_current(self):
+        t = self.cur()
+        if t is None or getattr(t, "is_video", False):
+            return None
+        return self.open_studio(image=t.export_image(), title="Studio: " + t.title_text)
 
     def open_video_dialog(self):
         start = self.cfg.get("last_dir") or self.cfg.get("save_dir")
