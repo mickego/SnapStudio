@@ -33,7 +33,8 @@ from .project import ProjectMixin, EXT as PROJ_EXT
 from .guide import GuideMixin
 from . import i18n
 
-TOOLS = [("select", "Select / move (V)"), ("pen", "Pen (P)"), ("marker", "Marker (M)"), ("line", "Line (L)"),
+TOOLS = [("select", "Select / move (V)"),
+         ("marquee", "Select area - rectangle, square, ellipse, circle, freehand, lasso, magic wand or smart grab (F)"), ("pen", "Pen (P)"), ("marker", "Marker (M)"), ("line", "Line (L)"),
          ("arrow", "Arrow (A)"), ("rect", "Rectangle (R)"), ("ellipse", "Ellipse (E)"), ("text", "Text (T)"), ("bubble", "Speech bubble (U)"),
          ("step", "Numbered step (N)"), ("highlight", "Highlight (H)"), ("blur", "Blur / pixelate (B)"),
          ("redact", "Redact - black box (X)"), ("crop", "Crop (C)"), ("picker", "Color picker (I)"),
@@ -331,10 +332,10 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         for a in (self.a_open, self.a_save, self.a_copy, self.a_undo, self.a_redo, self.a_settings):
             tb.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonIconOnly)
         # tool palette
-        cols = (("select", "pen", "marker", "line", "arrow", "rect", "ellipse", "text", "bubble", "step"),
+        cols = (("select", "marquee", "pen", "marker", "line", "arrow", "rect", "ellipse", "text", "bubble", "step"),
                 ("highlight", "blur", "redact", "crop", "picker", "ocr", "curve", "polygon", "magnify", "spotlight",
                  "spotlight_oval", "eraser", "stamp"))
-        seps = ("select", "marker", "ellipse", "bubble", "redact", "picker", "ocr", "polygon", "spotlight_oval")
+        seps = ("marquee", "marker", "ellipse", "bubble", "redact", "picker", "ocr", "polygon", "spotlight_oval")
         for ci, names in enumerate(cols):
             lt = QToolBar("Tools" if ci == 0 else "Tools 2")
             lt.setIconSize(QSize(26, 26)); lt.setMovable(False); lt.setOrientation(Qt.Vertical)
@@ -390,6 +391,71 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self._refresh_brushes("pen")
         self.add_styles_button(pb)
         self.propbar = pb
+        # marquee (area selection) options - only shown while that tool is active
+        from .selection import SHAPES
+        self.p_sel_shape = QComboBox()
+        for key, label in SHAPES:
+            self.p_sel_shape.addItem(icon("sel_" + key), tr(label), key)
+        self.p_sel_shape.setProperty("i18n_items", True)
+        self.p_sel_shape.setToolTip(tr("Shape of the area selection"))
+        self.p_sel_shape.setCurrentIndex(max(0, self.p_sel_shape.findData(tp.get("sel_shape", "rect"))))
+        self.p_sel_tol = QSpinBox(); self.p_sel_tol.setRange(0, 255); self.p_sel_tol.setValue(int(tp.get("sel_tol", 32)))
+        self.p_sel_tol.setPrefix(tr("Tolerance ")); self.p_sel_tol.setToolTip(tr("Magic wand: how much a colour may differ and still be selected"))
+        self.sel_acts = [pb.addSeparator(), pb.addWidget(QLabel(" " + tr("Selection") + " ")), pb.addWidget(self.p_sel_shape)]
+        self.sel_tol_act = pb.addWidget(self.p_sel_tol)
+        self.p_sel_shape.currentIndexChanged.connect(self._sel_shape_changed)
+        self.p_sel_tol.valueChanged.connect(self._sel_tol_changed)
+        self._sync_sel_bar(None)
+
+    def _sel_shape_changed(self, _i=0):
+        key = self.p_sel_shape.currentData()
+        self.tool_props["sel_shape"] = key
+        t = self.cur()
+        if t:
+            t.scene.finish_lasso(cancel=True)
+            t.scene.sel.set_preview(None)
+            t.scene.smart_level = 1
+            if t.scene.tool != "marquee":
+                t.set_tool("marquee")
+        self._sync_sel_bar("marquee")
+
+    def _sel_tol_changed(self, v):
+        self.tool_props["sel_tol"] = v
+        t = self.cur()
+        if t and t.scene.tool == "marquee":
+            t.scene.rerun_wand(v)
+
+    def _sync_sel_bar(self, tool):
+        on = tool == "marquee"
+        for a in self.sel_acts:
+            a.setVisible(on)
+        self.sel_tol_act.setVisible(on and self.p_sel_shape.currentData() == "wand")
+        if on:
+            from .selection import SHAPE_HINTS
+            self.statusBar().showMessage(SHAPE_HINTS.get(self.p_sel_shape.currentData(), ""), 15000)
+
+    def area_action(self, what: str):
+        """Copy the selected area / save it as a clip in the Captures panel / open it in a new tab."""
+        t = self.cur()
+        if not t or not t.has_area():
+            return
+        img = t.area_image()
+        if img.isNull():
+            return
+        if what == "tab":
+            self.new_tab(img, tr("{x} - selection", x=t.title_text))
+            return
+        QApplication.clipboard().setImage(img)
+        if what == "copy":
+            self.statusBar().showMessage("Selection copied to the clipboard.", 4000)
+            return
+        if not self.cfg.get("history.keep"):
+            self.statusBar().showMessage("Selection copied. Clips are not saved because the capture history is turned off in Settings.", 6000)
+            return
+        self._history_add(img, tr("Selection - {x}", x=t.title_text))
+        if not self.dock.isVisible():
+            self.dock.show()
+        self.statusBar().showMessage(f"Selection copied and saved as a clip ({img.width()} x {img.height()} px).", 5000)
 
     def _refresh_brushes(self, kind, current=None):
         """Fill the brush list for pens or for markers and select the brush in use."""
@@ -586,6 +652,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         t.selection_changed.connect(lambda tab=t: tab is self.cur() and self._sync_props_from_selection())
         t.color_picked.connect(self._color_picked)
         t.ocr_area.connect(self._ocr_area)
+        t.area_action.connect(self.area_action)
         t.scene.pos_changed.connect(lambda p, tab=t: self._pos(tab, p))
         t.view.zoom_changed.connect(lambda z, tab=t: tab is self.cur() and self.st_zoom.setText(f"{z * 100:.0f}%"))
         if tab is None and (not path or modified):
@@ -608,6 +675,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
     def _tool_changed(self, tab, name):
         if tab is self.cur():
             self._sync_brush()
+            self._sync_sel_bar(name)
         if tab is self.cur() and name in self.tool_actions and self.tool_actions[name].isCheckable():
             self.tool_actions[name].setChecked(True)
 
@@ -616,6 +684,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.stack.setCurrentIndex(1 if self.tabs.count() else 0)
         if t:
             self.tool_actions.get(t.scene.tool, self.tool_actions["select"]).setChecked(True)
+            self._sync_sel_bar(t.scene.tool)
             self.st_zoom.setText(f"{t.view.transform().m11() * 100:.0f}%")
         self._update_actions()
         self._refresh_hint()
@@ -893,6 +962,9 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
 
     def copy_image(self):
         t = self.cur()
+        if t and t.has_area():
+            self.area_action("clip")
+            return
         if t:
             QApplication.clipboard().setImage(t.export_image())
             self.statusBar().showMessage("Image copied to the clipboard.", 3000)

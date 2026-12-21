@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QGraphicsPixmapItem, QGraphicsScene, QGraphicsVie
                                QPushButton, QSpinBox, QVBoxLayout, QWidget, QApplication)
 
 from . import imaging
+from . import selection as selmod
 from .items import (AnnBase, BubbleItem, LineItem, PathItem, PolyItem, RectItem, SpotlightItem, TextItem, item_from_dict,
                     snap_angle, HANDLE_PX)
 
@@ -127,6 +128,7 @@ class EditorScene(QGraphicsScene):
     ocr_area = Signal(QRectF)
     crop_changed = Signal(QRectF)
     pos_changed = Signal(QPointF)
+    area_changed = Signal()            # the marquee selection changed (made, changed or cleared)
 
     def __init__(self, image: QImage):
         super().__init__()
@@ -152,6 +154,14 @@ class EditorScene(QGraphicsScene):
         self._snap_timer.timeout.connect(self.snap_current)
         self._start = QPointF()
         self.crop_item: CropItem | None = None
+        self.sel = selmod.SelectionItem(image.width(), image.height())
+        self.addItem(self.sel)
+        self._sel = None                   # marquee being drawn: {"shape", "op", "start", "pts"}
+        self._smart = None                 # SmartGrab for the current base image
+        self._smart_img = None
+        self.smart_level = 1
+        self._smart_pos = None
+        self._last_wand = None             # (x, y, op, mask before) - re-run when the tolerance changes
         self.set_base(image)
         from .objxform import TransformBox
         self.xbox = TransformBox(self)
@@ -164,6 +174,13 @@ class EditorScene(QGraphicsScene):
         self.base_image = img
         self.base_item.setPixmap(QPixmap.fromImage(img))
         self.setSceneRect(0, 0, img.width(), img.height())
+        sel = getattr(self, "sel", None)
+        if sel is not None and (sel.w, sel.h) != (img.width(), img.height()):
+            had = sel.has()
+            sel.resize(img.width(), img.height())
+            self._last_wand = None
+            if had:
+                self.area_changed.emit()
         for it in self.ann_items():
             it.update()
 
@@ -207,6 +224,8 @@ class EditorScene(QGraphicsScene):
         crop = self.crop_item
         if crop:
             crop.hide()
+        sel_vis = self.sel.isVisible()
+        self.sel.hide()
         w, h = self.base_image.width(), self.base_image.height()
         out = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
         out.fill(Qt.transparent)
@@ -216,6 +235,7 @@ class EditorScene(QGraphicsScene):
         p.end()
         if crop:
             crop.show()
+        self.sel.setVisible(sel_vis)
         for s in sel:
             s.setSelected(True)
         return out.convertToFormat(QImage.Format_ARGB32)
@@ -263,6 +283,10 @@ class EditorScene(QGraphicsScene):
         return p
 
     def mouseDoubleClickEvent(self, e):
+        if self._sel is not None and self._sel["shape"] == "lasso":
+            self.finish_lasso()
+            e.accept()
+            return
         if self._poly is not None:
             self.finish_poly()
             e.accept()
@@ -335,6 +359,158 @@ class EditorScene(QGraphicsScene):
                     out.append(QPointF(q.x() + (n.x() - q.x()) * t, q.y() + (n.y() - q.y()) * t))
         return out
 
+    # ---- marquee selection (rectangle, square, ellipse, circle, freehand, lasso, magic wand, smart grab)
+    def sel_shape(self) -> str:
+        return self.props.get("sel_shape", "rect")
+
+    @staticmethod
+    def _sel_op(mods) -> str:
+        if mods & Qt.AltModifier:
+            return "subtract"
+        if mods & Qt.ShiftModifier:
+            return "add"
+        return "replace"
+
+    def has_area(self) -> bool:
+        return self.sel.has()
+
+    def clear_area(self):
+        self._sel = None
+        self._last_wand = None
+        self.sel.set_preview(None)
+        if self.sel.has():
+            self.sel.clear()
+            self.area_changed.emit()
+
+    def _apply_area(self, op, mask, path):
+        self.sel.combine(op, mask, path)
+        self.area_changed.emit()
+
+    def _apply_area_path(self, op, path: QPainterPath):
+        w, h = self.base_image.width(), self.base_image.height()
+        clip = QPainterPath()
+        clip.addRect(QRectF(0, 0, w, h))
+        path = path.intersected(clip)
+        if path.boundingRect().width() < 2 or path.boundingRect().height() < 2:
+            if op == "replace":
+                self.clear_area()
+            return
+        self._apply_area(op, selmod.path_mask(path, w, h), path)
+
+    def _smartgrab(self):
+        if self._smart is None or self._smart_img is not self.base_image:
+            self._smart = selmod.SmartGrab(self.base_image)
+            self._smart_img = self.base_image
+        return self._smart
+
+    def smart_rect(self, p: QPointF):
+        boxes = self._smartgrab().boxes(int(p.x()), int(p.y()), self.smart_level)
+        self.smart_level = min(self.smart_level, len(boxes))
+        return QRectF(boxes[self.smart_level - 1]) if boxes else None
+
+    def smart_hover(self, p: QPointF | None = None):
+        if p is None:
+            p = self._smart_pos
+        if p is None or not self.sceneRect().contains(p):
+            self.sel.set_preview(None)
+            return
+        self._smart_pos = QPointF(p)
+        r = self.smart_rect(p)
+        path = QPainterPath()
+        if r is not None:
+            path.addRect(r)
+        self.sel.set_preview(path if r is not None else None)
+
+    def smart_wheel(self, up: bool):
+        self.smart_level = max(1, self.smart_level + (1 if up else -1))
+        self.smart_hover()
+
+    def rerun_wand(self, tol: int):
+        if self._last_wand is None:
+            return
+        x, y, op, before = self._last_wand
+        self.sel.mask, self.sel.path = before
+        if before[0] is None:
+            self.sel.clear()
+        rgb = selmod.qimage_rgb(self.base_image)
+        self._apply_area(op, selmod.wand_mask(rgb, x, y, tol), None)
+
+    def _sel_begin(self, p: QPointF, mods):
+        shape = self.sel_shape()
+        if not self.sceneRect().contains(p) and shape in ("wand", "smart"):
+            return
+        op = self._sel_op(mods)
+        self._last_wand = None
+        if shape == "wand":
+            x, y = int(p.x()), int(p.y())
+            before = (self.sel.mask, self.sel.path)
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                rgb = selmod.qimage_rgb(self.base_image)
+                self._apply_area(op, selmod.wand_mask(rgb, x, y, int(self.props.get("sel_tol", 32))), None)
+            finally:
+                QApplication.restoreOverrideCursor()
+            self._last_wand = (x, y, op, before)
+            return
+        if shape == "smart":
+            r = self.smart_rect(p)
+            if r is not None:
+                path = QPainterPath()
+                path.addRect(r)
+                self._apply_area_path(op, path)
+            return
+        if shape == "lasso":
+            if self._sel is None:
+                self._sel = {"shape": "lasso", "op": op, "pts": [QPointF(p), QPointF(p)]}
+            else:
+                self._sel["pts"][-1] = QPointF(p)
+                self._sel["pts"].append(QPointF(p))
+            self.sel.set_preview(selmod.poly_path(self._sel["pts"], close=False))
+            return
+        self._sel = {"shape": shape, "op": op, "start": QPointF(p), "pts": [QPointF(p)]}
+
+    def _sel_move(self, p: QPointF, shift=False):
+        s = self._sel
+        if s["shape"] == "lasso":
+            pts = s["pts"]
+            q = snap_angle(pts[-2], p) if shift and len(pts) > 1 else QPointF(p)
+            pts[-1] = q
+            self.sel.set_preview(selmod.poly_path(pts, close=False))
+        elif s["shape"] == "freehand":
+            s["pts"].append(QPointF(p))
+            self.sel.set_preview(selmod.poly_path(s["pts"], close=False))
+        else:
+            self.sel.set_preview(selmod.shape_path(s["shape"], s["start"], p))
+
+    def _sel_end(self, p: QPointF):
+        s = self._sel
+        if s is None or s["shape"] == "lasso":
+            return
+        self._sel = None
+        self.sel.set_preview(None)
+        if s["shape"] == "freehand":
+            if len(s["pts"]) > 2:
+                self._apply_area_path(s["op"], selmod.poly_path(s["pts"]))
+            elif s["op"] == "replace":
+                self.clear_area()
+            return
+        if (p - s["start"]).manhattanLength() < 3:
+            if s["op"] == "replace":           # a plain click deselects
+                self.clear_area()
+            return
+        self._apply_area_path(s["op"], selmod.shape_path(s["shape"], s["start"], p))
+
+    def finish_lasso(self, cancel=False):
+        s = self._sel
+        if s is None or s["shape"] != "lasso":
+            return
+        self._sel = None
+        self.sel.set_preview(None)
+        pts = s["pts"][:-1]
+        if cancel or len(pts) < 3:
+            return
+        self._apply_area_path(s["op"], selmod.poly_path(pts))
+
     def _finish_item(self, item):
         item.setSelected(True)
         self.commit()
@@ -342,6 +518,10 @@ class EditorScene(QGraphicsScene):
             self.tool_finished.emit()
 
     def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.tool == "marquee":
+            self._sel_begin(e.scenePos(), e.modifiers())
+            e.accept()
+            return
         if e.button() == Qt.LeftButton and self.tool != "select":
             fi = self.focusItem()
             if fi:
@@ -422,6 +602,13 @@ class EditorScene(QGraphicsScene):
 
     def mouseMoveEvent(self, e):
         self.pos_changed.emit(e.scenePos())
+        if self.tool == "marquee":
+            if self._sel is not None:
+                self._sel_move(e.scenePos(), bool(e.modifiers() & Qt.ShiftModifier))
+            elif self.sel_shape() == "smart" and not (e.buttons() & Qt.LeftButton):
+                self.smart_hover(e.scenePos())
+            e.accept()
+            return
         it = self._creating
         if self._erasing:
             self._erase_at(e.scenePos())
@@ -484,6 +671,11 @@ class EditorScene(QGraphicsScene):
         return kind
 
     def mouseReleaseEvent(self, e):
+        if self.tool == "marquee":
+            if e.button() == Qt.LeftButton and self._sel is not None:
+                self._sel_end(e.scenePos())
+            e.accept()
+            return
         it = self._creating
         if self._erasing:
             self._erasing = False
@@ -524,7 +716,8 @@ class EditorScene(QGraphicsScene):
 TOOL_KEYS = {Qt.Key_V: "select", Qt.Key_P: "pen", Qt.Key_M: "marker", Qt.Key_L: "line", Qt.Key_A: "arrow",
              Qt.Key_R: "rect", Qt.Key_E: "ellipse", Qt.Key_T: "text", Qt.Key_N: "step", Qt.Key_H: "highlight",
              Qt.Key_B: "blur", Qt.Key_X: "redact", Qt.Key_C: "crop", Qt.Key_I: "picker", Qt.Key_O: "ocr", Qt.Key_U: "bubble",
-             Qt.Key_J: "curve", Qt.Key_G: "polygon", Qt.Key_S: "spotlight", Qt.Key_Z: "spotlight_oval", Qt.Key_Q: "eraser", Qt.Key_W: "magnify", Qt.Key_K: "stamp"}
+             Qt.Key_J: "curve", Qt.Key_G: "polygon", Qt.Key_S: "spotlight", Qt.Key_Z: "spotlight_oval", Qt.Key_Q: "eraser", Qt.Key_W: "magnify", Qt.Key_K: "stamp",
+             Qt.Key_F: "marquee"}
 
 
 class CanvasView(QGraphicsView):
@@ -594,6 +787,9 @@ class CanvasView(QGraphicsView):
         if e.modifiers() & Qt.ControlModifier:
             self.zoom_by(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
             e.accept()
+        elif self.scene().tool == "marquee" and self.scene().sel_shape() == "smart" and e.angleDelta().y():
+            self.scene().smart_wheel(e.angleDelta().y() > 0)
+            e.accept()
         else:
             super().wheelEvent(e)
 
@@ -634,6 +830,12 @@ class CanvasView(QGraphicsView):
         k = e.key()
         if sc._poly is not None and k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
             sc.finish_poly(cancel=(k == Qt.Key_Escape))
+            return
+        if sc._sel is not None and sc._sel["shape"] == "lasso" and k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
+            sc.finish_lasso(cancel=(k == Qt.Key_Escape))
+            return
+        if k == Qt.Key_Escape and sc.has_area() and sc.crop_item is None:
+            sc.clear_area()
             return
         if k == Qt.Key_Space and not e.isAutoRepeat():
             self._space = True
@@ -690,6 +892,7 @@ class EditorTab(QWidget):
     color_picked = Signal(QColor)
     ocr_area = Signal(QImage)
     stamp_request = Signal()
+    area_action = Signal(str)          # "clip" (copy + save as clip), "copy", "tab" - handled by the main window
 
     def __init__(self, image: QImage, title="Untitled", path: str | None = None, props: dict | None = None):
         super().__init__()
@@ -705,10 +908,12 @@ class EditorTab(QWidget):
         self._restoring = False
 
         self.crop_bar = self._make_crop_bar()
+        self.area_bar = self._make_area_bar()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.crop_bar)
+        lay.addWidget(self.area_bar)
         lay.addWidget(self.view)
 
         self.view.tool_request.connect(self.set_tool)
@@ -718,6 +923,7 @@ class EditorTab(QWidget):
         self.scene.picked.connect(self.color_picked)
         self.scene.crop_changed.connect(self._crop_rect_changed)
         self.scene.ocr_area.connect(lambda r: self.ocr_area.emit(self.scene.base_image.copy(r.toAlignedRect())))
+        self.scene.area_changed.connect(self._area_changed)
 
     def make_scene(self, image: QImage) -> EditorScene:
         return EditorScene(image)
@@ -746,6 +952,67 @@ class EditorTab(QWidget):
         h.addStretch(1)
         w.hide()
         return w
+
+    # ---- selection bar (marquee tool)
+    def _make_area_bar(self):
+        from .i18n import tr
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(8, 4, 8, 4)
+        self.area_label = QLabel("")
+        h.addWidget(self.area_label)
+        for text, tip, fn in (
+                ("Copy and save as clip (Ctrl+C)", "Copies the selected part to the clipboard and saves it as a clip in the Captures panel",
+                 lambda: self.area_action.emit("clip")),
+                ("Copy only", "Copies the selected part to the clipboard without saving a clip", lambda: self.area_action.emit("copy")),
+                ("Open in new tab", "Opens the selected part as a new picture", lambda: self.area_action.emit("tab")),
+                ("Crop to selection", "Crops the picture to the selection (outside a round or free shape becomes transparent)",
+                 self.crop_to_area),
+                ("Invert", "Select everything that is not selected now", self.invert_area),
+                ("Deselect (Esc)", "Removes the selection", self.scene.clear_area)):
+            b = QPushButton(tr(text))
+            b.setToolTip(tr(tip))
+            b.clicked.connect(fn)
+            h.addWidget(b)
+        h.addStretch(1)
+        w.hide()
+        return w
+
+    def _area_changed(self):
+        sc = self.scene
+        if sc.has_area():
+            r = sc.sel.bounds()
+            from .i18n import tr
+            self.area_label.setText(tr("Selection: {w} x {h} px", w=r.width(), h=r.height()))
+            self.area_bar.show()
+        else:
+            self.area_bar.hide()
+
+    def has_area(self) -> bool:
+        return self.scene.has_area()
+
+    def area_image(self) -> QImage:
+        """The selected part of the picture as you see it (annotations included), transparent outside the shape."""
+        return self.scene.sel.cut(self.scene.render_image())
+
+    def invert_area(self):
+        self.scene.sel.invert()
+        self._area_changed()
+
+    def crop_to_area(self):
+        sc = self.scene
+        if not sc.has_area():
+            return
+        r = sc.sel.bounds()
+        keep_shape = not sc.sel.is_rect()
+        part = sc.sel.cut(sc.base_image) if keep_shape else None
+        sc.clear_area()
+        self.crop_to(r)
+        if keep_shape:
+            self._restoring = True
+            sc.set_base(part)
+            self._restoring = False
+            self.history[self.hidx] = sc.snapshot()
 
     def _crop_rect_changed(self, r: QRectF):
         self.crop_bar.show()
@@ -804,6 +1071,9 @@ class EditorTab(QWidget):
         if tool != "select" and self.scene.crop_item:
             self.cancel_crop()
         self.scene.finish_poly()
+        if tool != "marquee":
+            self.scene.finish_lasso(cancel=True)
+            self.scene.sel.set_preview(None)
         self.scene.tool = tool
         self.view.viewport().setCursor(Qt.ArrowCursor if tool == "select" else Qt.CrossCursor)
         if tool != "select":

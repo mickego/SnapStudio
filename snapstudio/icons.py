@@ -146,12 +146,48 @@ def _draw(kind: str, p: QPainter, c: str):
     elif kind == "trash":
         p.drawLine(7, 9, 25, 9); p.drawRect(R(10, 9, 12, 17)); p.drawLine(13, 6, 19, 6); p.drawLine(13, 13, 13, 22)
         p.drawLine(19, 13, 19, 22)
+    elif kind in ("marquee", "sel_rect", "sel_square", "sel_ellipse", "sel_circle", "sel_freehand", "sel_lasso"):
+        pen = _pen(c, 2.0); pen.setStyle(Qt.CustomDashLine); pen.setDashPattern([2, 1.6]); p.setPen(pen)
+        if kind in ("marquee", "sel_rect"):
+            p.drawRect(R(5, 8, 22, 16))
+        elif kind == "sel_square":
+            p.drawRect(R(7, 7, 18, 18))
+        elif kind == "sel_ellipse":
+            p.drawEllipse(R(4, 9, 24, 14))
+        elif kind == "sel_circle":
+            p.drawEllipse(R(6, 6, 20, 20))
+        elif kind == "sel_freehand":
+            path = QPainterPath(QPointF(8, 10))
+            path.cubicTo(QPointF(16, 2), QPointF(29, 8), QPointF(25, 17))
+            path.cubicTo(QPointF(22, 27), QPointF(9, 27), QPointF(7, 20))
+            path.cubicTo(QPointF(5, 15), QPointF(10, 16), QPointF(8, 10))
+            p.drawPath(path)
+        else:
+            p.drawPath(_poly([(6, 9), (21, 5), (27, 18), (15, 27), (8, 21)]))
+        if kind == "marquee":
+            p.setPen(_pen(c)); p.drawLine(20, 20, 27, 27); p.drawLine(20, 20, 20, 26); p.drawLine(20, 20, 26, 20)
+    elif kind == "sel_wand":
+        p.drawLine(6, 26, 19, 13)
+        p.setBrush(QColor(c))
+        p.drawPolygon(_star(22, 10, 6, 2.6))
+    elif kind == "sel_smart":
+        pen = _pen(c); pen.setStyle(Qt.DashLine); p.setPen(pen); p.drawRect(R(4, 5, 24, 22))
+        p.setPen(_pen(c)); p.drawRect(R(9, 11, 14, 8)); p.drawLine(16, 22, 20, 26); p.drawLine(16, 22, 16, 27)
     elif kind == "app":
         p.setBrush(QColor("#1e88e5")); p.setPen(Qt.NoPen); p.drawRoundedRect(R(2, 2, 28, 28), 7, 7)
         p.setPen(QPen(QColor("#ffffff"), 2.4)); p.setBrush(Qt.NoBrush)
         for (x, y, dx, dy) in ((8, 8, 1, 1), (24, 8, -1, 1), (8, 24, 1, -1), (24, 24, -1, -1)):
             p.drawLine(x, y, x + 5 * dx, y); p.drawLine(x, y, x, y + 5 * dy)
         p.setBrush(QColor("#ffffff")); p.setPen(Qt.NoPen); p.drawEllipse(R(12.5, 12.5, 7, 7))
+
+
+def _star(cx, cy, r1, r2, n=5):
+    pts = []
+    for i in range(n * 2):
+        a = -math.pi / 2 + i * math.pi / n
+        r = r1 if i % 2 == 0 else r2
+        pts.append(QPointF(cx + math.cos(a) * r, cy + math.sin(a) * r))
+    return QPolygonF(pts)
 
 
 def _poly(pts):

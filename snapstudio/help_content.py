@@ -78,6 +78,14 @@ Drag objects on the timeline to move them, drag edges to resize. Set trim in/out
 Drag the small squares afterwards to reshape. Polygons can be filled.</li>
 <li><b>Spotlight (S) / oval (Z):</b> drag a box - everything outside it is darkened. Opacity sets how dark.</li>
 <li><b>Smart eraser (Q):</b> drag over objects to remove them. Pen strokes are cut only where you touch them.</li></ul>
+<h2>Select part of the picture (F)</h2>
+<p>The <b>Select area</b> tool (F) works on any picture in the editor, also files you opened. Pick the shape in the property bar:
+<b>Rectangle</b>, <b>Square</b>, <b>Ellipse</b>, <b>Circle</b>, <b>Freehand</b> (draw around), <b>Polygon lasso</b> (click corners, double-click or Enter to close),
+<b>Magic wand</b> (click a colour - connected pixels within the <b>Tolerance</b> are selected; change the tolerance afterwards and the selection follows) and
+<b>Smart grab</b> (point at a button, field, panel or picture - the box around it lights up; the mouse wheel steps out to the surrounding box and back, click to select).
+Hold <b>Shift</b> to add to the selection and <b>Alt</b> to subtract from it. A click without dragging, or <b>Esc</b>, deselects.</p>
+<p><b>Ctrl+C</b> (or <b>Copy and save as clip</b> in the bar above the picture) copies the selected part - with your annotations, transparent outside round and free shapes - and saves it as a <b>clip in the Captures panel</b> on the right.
+The bar also has <b>Copy only</b>, <b>Open in new tab</b>, <b>Crop to selection</b> and <b>Invert</b>.</p>
 <h2>Copy objects between tabs</h2>
 <p>Select objects, press <b>Ctrl+Shift+C</b>, go to another image or video tab and press <b>Ctrl+Shift+V</b>.
 Works between images and videos (timing is kept video to video).</p>"""),
@@ -210,6 +218,14 @@ hastighetssegment (t.ex. 15-20 s i 0,33x). Exportera till MP4, WebM eller GIF (l
 Dra i de små rutorna efteråt för att forma om. Polygoner kan fyllas.</li>
 <li><b>Spotlight (S) / rund (Z):</b> dra en ruta - allt utanför mörkas. Genomskinlighet styr hur mörkt.</li>
 <li><b>Smart radergummi (Q):</b> dra över objekt för att ta bort dem. Pennstreck klipps bara där du rör dem.</li></ul>
+<h2>Markera del av bilden (F)</h2>
+<p>Verktyget <b>Markera område</b> (F) fungerar på alla bilder i editorn, även filer du har öppnat. Välj form i egenskapsraden:
+<b>Rektangel</b>, <b>Kvadrat</b>, <b>Ellips</b>, <b>Cirkel</b>, <b>Frihand</b> (rita runt), <b>Polygonlasso</b> (klicka hörn, dubbelklicka eller Enter för att stänga),
+<b>Trollstav</b> (klicka på en färg - sammanhängande pixlar inom <b>Tolerans</b> markeras; ändra toleransen efteråt så följer markeringen med) och
+<b>Smartgrab</b> (peka på en knapp, ett fält, en panel eller en bild - rutan runt den lyser upp; mushjulet går ut till den omgivande rutan och tillbaka, klicka för att markera).
+Håll <b>Shift</b> för att lägga till i markeringen och <b>Alt</b> för att dra ifrån. Ett klick utan att dra, eller <b>Esc</b>, avmarkerar.</p>
+<p><b>Ctrl+C</b> (eller <b>Kopiera och spara som klipp</b> i raden ovanför bilden) kopierar den markerade delen - med dina markeringar, genomskinligt utanför runda och fria former - och sparar den som ett <b>klipp i panelen Bilder</b> till höger.
+Raden har också <b>Bara kopiera</b>, <b>Öppna i ny flik</b>, <b>Beskär till markering</b> och <b>Invertera</b>.</p>
 <h2>Kopiera objekt mellan flikar</h2>
 <p>Markera objekt, tryck <b>Ctrl+Shift+C</b>, gå till en annan bild- eller videoflik och tryck <b>Ctrl+Shift+V</b>.
 Fungerar mellan bilder och videor (tider behålls från video till video).</p>"""),
