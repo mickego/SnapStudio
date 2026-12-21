@@ -30,6 +30,8 @@ jobs:
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
           python -c "from snapstudio import mainwindow, ocr, capture, editor; print('imports ok')"
+          python -c "from snapstudio import mainwindow, enhance; print('AI engine:', enhance.selftest())"
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: Make icon
         run: python make_icon.py
@@ -40,7 +42,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name SnapStudio --icon assets/icon.ico
-          --collect-all winrt --collect-submodules winrt --collect-all imageio_ffmpeg --add-data "snapstudio/lang;snapstudio/lang"
+          --collect-all winrt --collect-submodules winrt --collect-all imageio_ffmpeg --collect-all soundcard --hidden-import _cffi_backend --add-data "snapstudio/lang;snapstudio/lang" --add-data "snapstudio/models;snapstudio/models" --collect-binaries onnxruntime
           --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml
           SnapStudio.py
 
