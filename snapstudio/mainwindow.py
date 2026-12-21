@@ -308,7 +308,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         r.addActions([I("Rotate 90° clockwise", lambda: self.op(lambda im: im.rotate(-90, expand=True), "Rotated", True), "Ctrl+R"),
                       I("Rotate 90° counter-clockwise", lambda: self.op(lambda im: im.rotate(90, expand=True), "Rotated", True), "Ctrl+L"),
                       I("Rotate 180°", lambda: self.op(lambda im: im.rotate(180), "Rotated", True)),
-                      I("Rotate by angle...", self.op_rotate),
+                      I("Rotate by angle...", self.op_rotate), I("Straighten / perspective...", self.op_straighten),
                       I("Flip horizontal", lambda: self.op(ImageOps.mirror, "Flipped", True)),
                       I("Flip vertical", lambda: self.op(ImageOps.flip, "Flipped", True))])
         c = m.addMenu("Colors / filters")
@@ -1141,6 +1141,14 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         if d.exec():
             a = sp.value()
             self.op(lambda im: imaging.rotate_any(im, a), "Rotated", True)
+
+    def op_straighten(self):
+        t = self.cur()
+        if t and getattr(t, "is_video", False):
+            self.statusBar().showMessage("Image operations are not available for video tabs.", 5000)
+        elif t:
+            from .studio_tools import run_straighten
+            run_straighten(t, self)
 
     def op_adjust(self):
         t = self.cur()

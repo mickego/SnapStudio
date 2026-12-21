@@ -390,6 +390,8 @@ class EnhanceDialog(QDialog):
 def run(tab, cfg, parent) -> bool:
     """Opens the dialog for an editor or Image Studio tab and puts the result in the tab (Ctrl+Z undoes it)."""
     tab.cancel_crop()
+    if hasattr(tab, "finish_local"):
+        tab.finish_local()
     d = EnhanceDialog(tab.scene.base_image, cfg, parent, tab.scene.render_image() if tab.scene.ann_items() else None)
     ok = d.exec() == QDialog.DialogCode.Accepted and d.result is not None
     for j in list(d._jobs):              # a preview may still be working

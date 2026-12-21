@@ -3,6 +3,7 @@ ratios, rotate / flip / resize, export with format / quality / DPI / bit depth, 
 (optimise, analyse, creative edit, film look, fix problems). Ported from the 'Bildstudio' of FotoAssistent."""
 import io
 import os
+import time
 import urllib.request
 
 import numpy as np
@@ -19,6 +20,8 @@ from . import studio_engine as E
 from .editor import EditorTab
 from .i18n import language, tr
 from .jobs import Job
+from .studio_extra import StudioExtras
+from .studio_tools import CurveView, HistogramView, run_straighten
 
 PREVIEW_W = 1600
 RATIOS = ("1:1", "3:4", "4:3", "16:9", "9:16", "3:2", "2:3")
@@ -31,8 +34,9 @@ def _pil_from_qimage(img: QImage) -> Image.Image:
     return imaging.qimage_to_pil(img)
 
 
-class StudioTab(EditorTab):
+class StudioTab(StudioExtras, EditorTab):
     is_studio = True
+    MAX_HISTORY_BYTES = 1_200_000_000
 
     def __init__(self, image: QImage, title: str, source_path, props, main):
         super().__init__(image, title, None, props)
@@ -42,15 +46,23 @@ class StudioTab(EditorTab):
         self._key = None
         self._small = None
         self._small_a = None
+        self._src_hist = None
         self._scale = 1.0
         self.ref = None
         self._job = None
         self.saved_idx = 0
+        self._pundo, self._predo = [], []        # adjustment steps: (snapshot they belong to, params, tied to the next commit)
+        self._last_step = ("", 0.0)
+        self._first = self.history[0]            # the picture as it was loaded
+        self._pcache = {}
+        self.mode_btns = {}
+        self._before = None
         self.pv = QGraphicsPixmapItem()
         self.pv.setZValue(0.5)
         self.pv.setAcceptedMouseButtons(Qt.NoButton)
         self.pv.hide()
         self.scene.addItem(self.pv)
+        self.scene.overlays.append(self.pv)       # the live preview must never be drawn into the picture itself
         self._tm = QTimer(self)
         self._tm.setSingleShot(True)
         self._tm.setInterval(80)
@@ -65,8 +77,18 @@ class StudioTab(EditorTab):
         sp.setChildrenCollapsible(False)
         sp.setSizes([760, 460])
         lay.addWidget(sp, 1)
+        self.init_extras()
         self.state_changed.connect(self._on_state)
         self._on_state()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, self._fit_panel)
+
+    def _fit_panel(self):
+        """The panel is as wide as its widest row needs, whatever the font and language."""
+        need = self._panel.widget().minimumSizeHint().width() + self._panel.verticalScrollBar().sizeHint().width() + 4
+        self._panel.setMinimumWidth(max(430, min(620, need)))
 
     # ------------------------------------------------------------------ panel
     def _build_panel(self):
@@ -82,11 +104,32 @@ class StudioTab(EditorTab):
         v.addWidget(self._grp_image())
         v.addWidget(self._grp_transform())
         v.addWidget(self._grp_adjust())
+        v.addWidget(self._grp_tones())
+        v.addWidget(self._grp_colors())
+        v.addWidget(self._grp_brush())
+        v.addWidget(self._grp_presets())
         v.addWidget(self._grp_ai())
         v.addWidget(self._grp_export())
         v.addStretch(1)
         sc.setWidget(w)
-        return sc
+        self._panel = sc
+        # always visible above the scrolling panel
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(4)
+        r = QHBoxLayout()
+        r.setContentsMargins(8, 8, 8, 0)
+        self.b_before = QPushButton(tr("Before / after"))
+        self.b_before.setToolTip(tr("Hold the button down to see the picture before your changes"))
+        self.b_before.pressed.connect(lambda: self.show_before(True))
+        self.b_before.released.connect(lambda: self.show_before(False))
+        r.addWidget(self.b_before)
+        r.addWidget(self._btn(tr("Auto-correct"), self.auto_correct,
+                              tr("Corrects light, contrast and white balance from the picture's own values - no AI. Fine-tune afterwards under Levels and curves.")))
+        bl.addLayout(r)
+        bl.addWidget(sc, 1)
+        return box
 
     @staticmethod
     def _btn(text, fn, tip=""):
@@ -125,7 +168,9 @@ class StudioTab(EditorTab):
         r.addWidget(self._btn(tr("Flip ↔"), lambda: self.apply_op(lambda im: im.transpose(Image.FLIP_LEFT_RIGHT), tr("Flipped"), True)))
         r.addWidget(self._btn(tr("Flip ↕"), lambda: self.apply_op(lambda im: im.transpose(Image.FLIP_TOP_BOTTOM), tr("Flipped"), True)))
         v.addLayout(r)
-        v.addWidget(QLabel(tr("Crop - choose a ratio, adjust the frame in the picture, then Apply:")))
+        lb = QLabel(tr("Crop - choose a ratio, adjust the frame in the picture, then Apply:"))
+        lb.setWordWrap(True)
+        v.addWidget(lb)
         grid = QGridLayout()
         for i, rt in enumerate(RATIOS + ("free",)):
             b = self._btn(rt if rt != "free" else tr("Free"), lambda rt=rt: self.crop_ratio(rt))
@@ -135,6 +180,8 @@ class StudioTab(EditorTab):
         r.addWidget(self._btn(tr("Apply crop"), self.apply_crop))
         r.addWidget(self._btn(tr("Cancel crop"), self.cancel_crop))
         v.addLayout(r)
+        v.addWidget(self._btn(tr("Straighten / perspective..."), lambda: run_straighten(self, self.main),
+                              tr("Turn a crooked picture straight, or flatten a photographed document or sign")))
         v.addWidget(QLabel(tr("Size (pixels):")))
         r = QHBoxLayout()
         self.sp_w, self.sp_h = QSpinBox(), QSpinBox()
@@ -189,6 +236,161 @@ class StudioTab(EditorTab):
         v.addWidget(self._btn(tr("Apply the adjustments to the picture"), lambda: self.bake(),
                               tr("Makes the adjustments part of the picture (can be undone with Ctrl+Z). Saving, copying and exporting always include them.")))
         return g
+
+    def _grp_tones(self):
+        g = QGroupBox(tr("Levels and curves"))
+        v = QVBoxLayout(g)
+        self.hist = HistogramView()
+        self.hist.setToolTip(tr("The tones of the result: dark to the left, light to the right"))
+        v.addWidget(self.hist)
+        r = QHBoxLayout()
+        r.addWidget(QLabel(tr("Colour channel:")))
+        self.c_chan = QComboBox()
+        for lbl, k in ((tr("All colours"), "rgb"), (tr("Red"), "r"), (tr("Green"), "g"), (tr("Blue"), "b")):
+            self.c_chan.addItem(lbl, k)
+        self.c_chan.currentIndexChanged.connect(lambda *_: self._sync_curve())
+        r.addWidget(self.c_chan, 1)
+        r.addWidget(self._btn(tr("Reset"), self.reset_tones, tr("Resets levels and curves for all channels")))
+        v.addLayout(r)
+        self.curve = CurveView()
+        self.curve.step.connect(lambda k: self._step(k, True))
+        self.curve.changed.connect(self._tone_changed)
+        v.addWidget(self.curve)
+        lb = QLabel(tr("Click the line to add a point and drag it. The handles below set black, middle tone and white."))
+        lb.setWordWrap(True)
+        v.addWidget(lb)
+        return g
+
+    # ------------------------------------------------------------------ levels, curves, auto-correct
+    def _sync_curve(self):
+        k = self.c_chan.currentData()
+        self.curve.set_state(k, self.params["curves"][k], self.params["levels"][k])
+
+    def _tone_changed(self, what, value):
+        self.params[what] = {**self.params[what], self.curve.channel: value}
+        self._show_mask = False
+        self._tm.start()
+
+    def reset_tones(self):
+        if all(self.params[k] == E.DEFAULTS[k] for k in ("levels", "curves")):
+            return
+        self._step("tones", True)
+        self._set_params({**self.params, "levels": E.DEFAULTS["levels"], "curves": E.DEFAULTS["curves"]})
+
+    def auto_correct(self):
+        self._ensure_small()
+        a = self._small_a
+        if self.params["mask"] is not None:           # judge only the marked area
+            a = np.where(self.params["mask"].at(a.shape[1], a.shape[0]) > 127, a, 0)
+        lv = E.auto_levels(self._small, a)
+        if lv == self.params["levels"]:
+            self.status.emit(tr("Auto-correct: nothing to improve."))
+            return
+        self._step("auto", True)
+        self._show_mask = False
+        self._set_params({**self.params, "levels": lv})
+        self.status.emit(tr("Auto-correct done - Ctrl+Z undoes it."))
+
+    # ------------------------------------------------------------------ before / after
+    def _before_image(self) -> QImage:
+        """The oldest picture since loading that has the same size as now (after a crop: the picture right after the crop)."""
+        size = self.scene.base_image.size()
+        out = self.scene.base_image
+        for snap in reversed(self.history[:self.hidx + 1]):
+            if snap["img"].size() != size:
+                break
+            out = snap["img"]
+            if snap is self._first:
+                break
+        return out
+
+    def show_before(self, on: bool):
+        if self._before is not None:
+            self.scene.removeItem(self._before)
+            self._before = None
+            self._before_lbl.deleteLater()
+        if on:
+            self._before = QGraphicsPixmapItem(QPixmap.fromImage(self._before_image()))
+            self._before.setZValue(1e9)
+            self._before.setAcceptedMouseButtons(Qt.NoButton)
+            self.scene.addItem(self._before)
+            self._before_lbl = QLabel(tr("Before"), self.view)
+            self._before_lbl.setStyleSheet("background:#d0202020;color:white;padding:4px 10px;border-radius:6px;font-weight:bold;")
+            self._before_lbl.move(12, 12)
+            self._before_lbl.show()
+
+    # ------------------------------------------------------------------ undo for the adjustments
+    def _step(self, key, force=False):
+        """Remembers the adjustments before a change. A slider being dragged is one step, not one per pixel."""
+        now = time.monotonic()
+        k, t = self._last_step
+        self._last_step = (key, now)
+        if not force and k == key and now - t < 0.8:
+            return
+        self._pundo.append((self.history[self.hidx], dict(self.params), False))
+        del self._pundo[:-200]
+        self._predo.clear()
+        self.state_changed.emit()
+
+    def _set_params(self, p: dict):
+        self.params = dict(p)
+        for k, s in self.sliders.items():
+            s.blockSignals(True)
+            s.setValue(p[k])
+            s.blockSignals(False)
+            self.vals[k].setText(str(p[k]))
+        self._paint_tint()
+        self._sync_curve()
+        self._sync_hsl()
+        self._refresh_preview()
+
+    def _absorb(self):
+        """The next commit makes the adjustments part of the picture; undoing that commit brings the sliders back."""
+        if not E.is_default(self.params) or self.params["mask"] is not None:
+            self._pundo.append((self.history[self.hidx], dict(self.params), True))
+            self._set_params(E.DEFAULTS)
+
+    def _commit_state(self):
+        self._predo.clear()
+        self._last_step = ("", 0.0)
+        super()._commit_state()
+        # every healed spot keeps a copy of the picture: with large pictures, forget the oldest steps in time
+        size = {id(s["img"]): s["img"].sizeInBytes() for s in self.history}
+        while len(self.history) > 6 and sum(size.values()) > self.MAX_HISTORY_BYTES:
+            self.history.pop(0)
+            self.hidx -= 1
+            self.saved_idx -= 1
+            size = {id(s["img"]): s["img"].sizeInBytes() for s in self.history}
+
+    def can_undo(self):
+        return super().can_undo() or bool(self._pundo and self._pundo[-1][0] is self.history[self.hidx])
+
+    def can_redo(self):
+        return super().can_redo() or bool(self._predo and self._predo[-1][0] is self.history[self.hidx])
+
+    def _swap(self, src, dst):
+        snap, p, tied = src.pop()
+        dst.append((snap, dict(self.params), tied))
+        self._last_step = ("", 0.0)
+        self._set_params(p)
+        return tied
+
+    def undo(self):
+        if self._pundo and self._pundo[-1][0] is self.history[self.hidx]:
+            self._swap(self._pundo, self._predo)
+            self.state_changed.emit()
+            return
+        super().undo()
+        if self._pundo and self._pundo[-1][2] and self._pundo[-1][0] is self.history[self.hidx]:
+            self._swap(self._pundo, self._predo)
+            self.state_changed.emit()
+
+    def redo(self):
+        if self._predo and self._predo[-1][0] is self.history[self.hidx]:
+            if not self._swap(self._predo, self._pundo):
+                self.state_changed.emit()
+                return
+        super().redo()
 
     def _grp_ai(self):
         g = QGroupBox(tr("AI analysis and optimising (Gemini)"))
@@ -287,6 +489,8 @@ class StudioTab(EditorTab):
         if key != self._key:
             self._key = key
             self._small = None
+            self._pcache = {}
+            self._src_hist = None
             w, h = self.image_size()
             self.sp_w.blockSignals(True); self.sp_h.blockSignals(True)
             self.sp_w.setValue(w); self.sp_h.setValue(h)
@@ -308,11 +512,17 @@ class StudioTab(EditorTab):
         self._scale = self.scene.base_image.width() / max(1, img.width())
 
     def _refresh_preview(self):
+        self._sync_local()
+        self._ensure_small()
+        if self._src_hist is None:
+            self._src_hist = E.histogram(self._small, self._small_a)
+            self.curve.set_hist(self._src_hist)
         if E.is_default(self.params):
             self.pv.hide()
+            self.hist.set_hist(self._src_hist)
             return
-        self._ensure_small()
-        rgb = E.process(self._small, self.params, seed=1)
+        rgb = E.process(self._small, self.params, seed=1, cache=self._pcache)
+        self.hist.set_hist(E.histogram(rgb, self._small_a))
         out = np.dstack([rgb, self._small_a])
         h, w, _ = out.shape
         q = QImage(out.tobytes(), w, h, w * 4, QImage.Format_RGBA8888).copy()
@@ -322,6 +532,8 @@ class StudioTab(EditorTab):
         self.pv.show()
 
     def _slider(self, key, v):
+        self._step(key)
+        self._show_mask = False
         self.params[key] = v
         self.vals[key].setText(str(v))
         self._tm.start()
@@ -333,23 +545,19 @@ class StudioTab(EditorTab):
     def _pick_tint(self):
         c = QColorDialog.getColor(QColor(self.params["colortint"]), self, tr("Colour tone:"))
         if c.isValid():
+            self._step("colortint", True)
             self.params["colortint"] = c.name()
             self._paint_tint()
             self._tm.start()
 
     def reset_all(self):
-        for k, s in self.sliders.items():
-            s.blockSignals(True)
-            s.setValue(E.DEFAULTS[k])
-            s.blockSignals(False)
-            self.vals[k].setText(str(E.DEFAULTS[k]))
-        self.params = dict(E.DEFAULTS)
-        self._paint_tint()
-        self._refresh_preview()
+        if not E.is_default(self.params):
+            self._step("reset", True)
+            self._set_params({**E.DEFAULTS, "mask": self.params["mask"]})
 
     def set_values(self, d: dict) -> list:
         """Sets sliders from an AI answer ({'whiteBalance': 10, ...}); returns the names that were used."""
-        used = []
+        used, p = [], dict(self.params)
         for name, val in (d or {}).items():
             k = str(name).lower().replace("_", "")
             if k in E.AI_KEYS and val is not None:
@@ -359,29 +567,52 @@ class StudioTab(EditorTab):
                     continue
                 key = E.AI_KEYS[k]
                 _l, mn, mx = E.SLIDERS[key]
-                self.sliders[key].setValue(max(mn, min(mx, v)))
+                p[key] = max(mn, min(mx, v))
                 used.append(key)
+        if p != self.params:                      # all values together are one step to undo
+            self._step("ai", True)
+            self._set_params(p)
         return used
 
     def bake(self, quiet=False):
         if E.is_default(self.params):
             return
         p = dict(self.params)
-        self.reset_all()
-        self.apply_op(lambda im: E.process_pil(im, p), tr("Adjustments applied"), True)
+        self._absorb()
+        self.apply_op(lambda im: E.process_pil(im, p), tr("Adjustments applied"))
+
+    # a marked area belongs to the picture as it looks now, so it is finished before anything changes the picture
+    def apply_op(self, fn, label="", flatten=False, base_only=True):
+        self.finish_local()
+        super().apply_op(fn, label, flatten, base_only)
+
+    def crop_to(self, r):
+        self.finish_local()
+        super().crop_to(r)
+
+    def crop_to_area(self):
+        self.finish_local()
+        super().crop_to_area()
 
     def export_image(self) -> QImage:
-        img = super().export_image()
+        """What you see: the adjusted picture in full size with the annotations, unadjusted, on top."""
+        self.show_before(False)
         if E.is_default(self.params):
-            return img
-        out = E.process_pil(_pil_from_qimage(img), self.params)
-        return imaging.pil_to_qimage(out)
+            return super().export_image()
+        sc, pm = self.scene, self.scene.base_item.pixmap()
+        out = E.process_pil(_pil_from_qimage(sc.base_image), self.params)
+        sc.base_item.setPixmap(QPixmap.fromImage(imaging.pil_to_qimage(out)))
+        try:
+            return super().export_image()
+        finally:
+            sc.base_item.setPixmap(pm)
 
     def load_image(self, img: QImage, title: str, path=None):
         if img.isNull():
             return False
-        self.reset_all()
+        self._absorb()
         self.replace_image(img)
+        self._first = self.history[self.hidx]
         self.title_text = title
         self.source_path = path
         self.saved_idx = self.hidx
@@ -679,7 +910,7 @@ class StudioTab(EditorTab):
                     out, n = E.run_ops(im, ops, ref)
                     res["n"] = n
                     return out
-                self.reset_all()
+                self._absorb()
                 self.apply_op(fn, tr("AI creative edit"), True)
                 notes = res.get("n", [])
             msg = d.get("explanation") or tr("Done")

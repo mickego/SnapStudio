@@ -154,6 +154,7 @@ class EditorScene(QGraphicsScene):
         self._snap_timer.timeout.connect(self.snap_current)
         self._start = QPointF()
         self.crop_item: CropItem | None = None
+        self.overlays = []                 # helper items on the canvas that are left out when the picture is rendered
         self.sel = selmod.SelectionItem(image.width(), image.height())
         self.addItem(self.sel)
         self._sel = None                   # marquee being drawn: {"shape", "op", "start", "pts"}
@@ -226,6 +227,9 @@ class EditorScene(QGraphicsScene):
             crop.hide()
         sel_vis = self.sel.isVisible()
         self.sel.hide()
+        shown = [o for o in self.overlays if o.isVisible()]
+        for o in shown:
+            o.hide()
         w, h = self.base_image.width(), self.base_image.height()
         out = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
         out.fill(Qt.transparent)
@@ -236,6 +240,8 @@ class EditorScene(QGraphicsScene):
         if crop:
             crop.show()
         self.sel.setVisible(sel_vis)
+        for o in shown:
+            o.show()
         for s in sel:
             s.setSelected(True)
         return out.convertToFormat(QImage.Format_ARGB32)

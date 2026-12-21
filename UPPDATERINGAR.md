@@ -44,3 +44,23 @@ allt nytt sedan baslinjen, så du behöver bara den senaste.
 ### 2026-12-21 – Kortkommandokrock rättad
 - **Ctrl+Shift+O** var satt på både Öppna video och Känn igen text i bilden, så inget av dem fungerade pålitligt. Ctrl+Shift+O öppnar nu bara video, och **Känn igen text i bilden** har fått **Ctrl+T**.
 - Filer: mainwindow.py.
+
+### 2026-12-21 – Bildstudion: före/efter, autokorrigering, kurvor och räta upp (utan AI)
+- **Före / efter:** håll in knappen överst i panelen för att se bilden före dina ändringar.
+- **Ångra varje justering:** Ctrl+Z och Ctrl+Y gäller nu även reglagen, ett steg i taget. Ångrar du *Verkställ justeringarna* kommer reglagen tillbaka.
+- **Autokorrigera:** ett klick rättar ljus, kontrast och vitbalans utifrån bildens egna värden. Resultatet kan finjusteras under Nivåer och kurvor.
+- **Nivåer och kurvor:** histogram som visar resultatet direkt och hur mycket som är helt svart eller vitt, kurva med egna punkter, och handtag för svart, mellanton och vitt. För alla färger eller röd, grön och blå var för sig.
+- **Räta upp / perspektiv...** (i Bildstudion och under Bild > Rotera / vänd): dra en linje längs horisonten eller en kant så vrids bilden rätt, eller dra fyra hörn för att platta till ett fotat dokument, en skylt eller en skärm.
+- **Rättat fel:** bilder som sparades, kopierades eller exporterades från Bildstudion med reglagen ändrade fick justeringarna två gånger, så de blev för ljusa eller för skarpa. Nu blir filen som på skärmen. Text och pilar du lagt på bilden behåller sina färger.
+- Filer: studio_tools.py (ny), studio.py, studio_engine.py, editor.py, mainwindow.py, help_content.py, lang/sv.json.
+
+### 2026-12-21 – Bildstudion: förval, del av bilden, lagningspensel, brusreducering och en färg i taget (utan AI)
+- **Mina förval:** spara dina justeringar under ett namn och använd dem igen. **Använd på flera bilder...** kör ett förval på många filer samtidigt. Originalen ändras aldrig; de nya filerna får _studio sist i namnet.
+- **Del av bilden:** måla ett område med penseln eller använd en markering (Markera område, F). Därefter ändrar alla justeringar bara den delen. Mjuk kant, invertera, visa området i rött.
+- **Lagningspensel:** måla över damm, fläckar, repor och små föremål så ersätts de med struktur från ytan intill. Alt+klicka för att själv välja varifrån. Bäst för små saker.
+- **Brusreducering:** nytt reglage under Justeringar som jämnar ut brus men behåller kanter.
+- **En färg i taget:** ändra nyans, mättnad och ljushet för bara en färg, till exempel det blå i himlen. Välj färgen i listan eller klicka på den i bilden.
+- Skift + mushjulet ändrar penselns storlek, Esc lägger undan den. Ctrl+Z ångrar varje steg.
+- Bildstudions högerpanel blir nu så bred som texten kräver, så att inget klipps.
+- Med mycket stora bilder glöms de äldsta ångra-stegen tidigare för att spara minne.
+- Filer: studio_local.py, studio_brush.py, studio_batch.py och studio_extra.py (nya), studio.py, studio_engine.py, studio_tools.py, enhance_ui.py, help_content.py, lang/sv.json.

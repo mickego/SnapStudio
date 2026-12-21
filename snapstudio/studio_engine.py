@@ -8,14 +8,22 @@ import os
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from . import studio_local as SL
+
 DEFAULTS = {"brightness": 0, "contrast": 100, "saturation": 100, "highlights": 0, "shadows": 0, "whitebalance": 0,
-            "tint": 0, "sharpness": 0, "clarity": 0, "dehaze": 0, "vignette": 0, "sepia": 0, "grain": 0,
-            "colortint": "#ffffff"}
+            "tint": 0, "sharpness": 0, "clarity": 0, "dehaze": 0, "vignette": 0, "sepia": 0, "grain": 0, "denoise": 0,
+            "colortint": "#ffffff",
+            # levels: [black, middle tone (gamma x 100), white]; curves: points [in, out]. Values are never changed in
+            # place - always replaced - so a copied parameter dict stays valid (undo depends on it).
+            "levels": {c: [0, 100, 255] for c in ("rgb", "r", "g", "b")},
+            "curves": {c: [[0, 0], [255, 255]] for c in ("rgb", "r", "g", "b")},
+            "hsl": {c: [0, 0, 0] for c in SL.HUES},      # one colour at a time: hue, saturation, lightness
+            "mask": None}                                 # studio_local.Mask: the adjustments only apply there
 # key: (label, min, max)
 SLIDERS = {"brightness": ("Brightness", -100, 100), "contrast": ("Contrast", 0, 200), "saturation": ("Saturation", 0, 200),
            "highlights": ("Highlights", -100, 100), "shadows": ("Shadows", -100, 100),
            "whitebalance": ("White balance (temp)", -100, 100), "tint": ("Tint (green - magenta)", -100, 100),
-           "sharpness": ("Sharpness (USM)", 0, 100), "clarity": ("Clarity", 0, 100), "dehaze": ("Dehaze", 0, 100),
+           "sharpness": ("Sharpness (USM)", 0, 100), "denoise": ("Noise reduction", 0, 100), "clarity": ("Clarity", 0, 100), "dehaze": ("Dehaze", 0, 100),
            "vignette": ("Vignette", 0, 100), "sepia": ("Sepia", 0, 100), "grain": ("Grain / film", 0, 100)}
 # the names the AI answers with -> our keys
 AI_KEYS = {"brightness": "brightness", "contrast": "contrast", "saturation": "saturation", "highlights": "highlights",
@@ -24,7 +32,39 @@ AI_KEYS = {"brightness": "brightness", "contrast": "contrast", "saturation": "sa
 
 
 def is_default(p: dict) -> bool:
-    return all(str(p.get(k, v)).lower() == str(v).lower() for k, v in DEFAULTS.items())
+    """True if the values change nothing (a marked area on its own changes nothing either)."""
+    return all(str(p.get(k, v)).lower() == str(v).lower() for k, v in DEFAULTS.items() if k != "mask")
+
+
+def preset_of(p: dict) -> dict:
+    """What is saved in a preset: everything that differs from the default, but not the marked area."""
+    return {k: v for k, v in p.items() if k in DEFAULTS and k != "mask" and v != DEFAULTS[k]}
+
+
+def clean_params(d: dict) -> dict:
+    """Complete, valid parameters from a saved preset; anything unknown or damaged falls back to the default."""
+    p = dict(DEFAULTS)
+    for k, v in (d if isinstance(d, dict) else {}).items():
+        try:
+            if k in SLIDERS:
+                p[k] = max(SLIDERS[k][1], min(SLIDERS[k][2], int(v)))
+            elif k == "colortint":
+                p[k] = "#%02x%02x%02x" % _hex_rgb(str(v))
+            elif k == "hsl":
+                p[k] = {c: [max(-100, min(100, int(x))) for x in (v.get(c) or (0, 0, 0))][:3] for c in SL.HUES}
+                if any(len(x) != 3 for x in p[k].values()):
+                    p[k] = DEFAULTS[k]
+            elif k == "levels":
+                lv = {c: [int(x) for x in v.get(c, (0, 100, 255))] for c in ("rgb", "r", "g", "b")}
+                if all(len(x) == 3 and 0 <= x[0] < x[2] <= 255 and 10 <= x[1] <= 1000 for x in lv.values()):
+                    p[k] = lv
+            elif k == "curves":
+                cu = {c: [[int(a), int(b)] for a, b in v.get(c, ((0, 0), (255, 255)))] for c in ("rgb", "r", "g", "b")}
+                if all(len(q) >= 2 and all(0 <= b <= 255 for _a, b in q) and all(0 <= a[0] < b[0] <= 255 for a, b in zip(q, q[1:])) for q in cu.values()):
+                    p[k] = cu
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return p
 
 
 def _hex_rgb(h: str):
@@ -39,8 +79,139 @@ def _clip8(a):
     return np.clip(a, 0, 255).astype(np.uint8)
 
 
-def _pointwise(strip: np.ndarray, p: dict) -> np.ndarray:
-    d = strip.astype(np.float32)
+def curve_lut(points) -> np.ndarray:
+    """256 output values (float32) of a smooth curve through the points that never overshoots between them
+    (monotone cubic, Fritsch-Carlson)."""
+    pts = sorted((float(x), float(y)) for x, y in points)
+    x, y = np.array([q[0] for q in pts]), np.array([q[1] for q in pts])
+    t = np.arange(256, dtype=np.float64)
+    h = np.diff(x)
+    d = np.diff(y) / h
+    m = np.empty(len(x))
+    m[0], m[-1] = d[0], d[-1]
+    for i in range(1, len(x) - 1):
+        m[i] = 0 if d[i - 1] * d[i] <= 0 else 2 * d[i - 1] * d[i] / (d[i - 1] + d[i])
+    i = np.clip(np.searchsorted(x, t, side="right") - 1, 0, len(h) - 1)
+    s = np.clip((t - x[i]) / h[i], 0, 1)
+    v = ((1 + 2 * s) * (1 - s) ** 2 * y[i] + s * (1 - s) ** 2 * h[i] * m[i]
+         + s * s * (3 - 2 * s) * y[i + 1] + s * s * (s - 1) * h[i] * m[i + 1])
+    return np.clip(v, 0, 255).astype(np.float32)
+
+
+def level_lut(levels) -> np.ndarray:
+    b, g, w = levels
+    t = np.clip((np.arange(256, dtype=np.float64) - b) / max(1, w - b), 0, 1)
+    return (t ** (100.0 / max(1, g)) * 255).astype(np.float32)
+
+
+def tone_luts(p: dict):
+    """Levels and curves as one table per colour (3 x 256), or None if they do nothing. Colour first, then all."""
+    lv, cu = p["levels"], p["curves"]
+    if lv == DEFAULTS["levels"] and cu == DEFAULTS["curves"]:
+        return None
+    base = np.arange(256)
+    out = []
+    for c in "rgb":
+        v = base.astype(np.float32)
+        for k in (c, "rgb"):
+            for lut in (level_lut(lv[k]), curve_lut(cu[k])):
+                v = np.interp(v, base, lut)
+        out.append(v.astype(np.float32))
+    return np.stack(out)
+
+
+def histogram(rgb: np.ndarray, alpha=None) -> np.ndarray:
+    """3 x 256 counts from a thinned-out picture; fully transparent pixels are left out."""
+    k = max(1, int(math.sqrt(rgb.shape[0] * rgb.shape[1] / 400_000)))
+    a = rgb[::k, ::k].reshape(-1, 3)
+    if alpha is not None:
+        a = a[alpha[::k, ::k].reshape(-1) > 0]
+    return np.stack([np.bincount(a[:, i], minlength=256) for i in range(3)]).astype(np.float64)
+
+
+def auto_levels(rgb: np.ndarray, alpha=None) -> dict:
+    """Levels that correct colour cast, contrast and brightness from the picture's own values (no AI).
+    Careful on purpose: flat colours, screenshots and night pictures must not be pulled apart."""
+    a = rgb.reshape(-1, 3)
+    if alpha is not None:
+        a = a[alpha.reshape(-1) > 0]
+    lv = {c: list(v) for c, v in DEFAULTS["levels"].items()}
+    if len(a) == 0:
+        return lv
+    a = a[::max(1, len(a) // 300_000)].astype(np.float32)
+    mx, mn = a.max(axis=1), a.min(axis=1)
+    if float(np.ptp(np.percentile(a, (.5, 99.5), axis=0), axis=0).max()) < 12:      # one flat colour
+        return lv
+    # white balance: look only at nearly grey, not clipped, not very dark pixels
+    near = (mx - mn < .38 * mx) & (mx > 40) & (mx < 252)
+    if near.sum() > .08 * len(a):
+        ill = (a[near] ** 4).mean(axis=0) ** .25
+        rel = ill / ill.max()
+        rel = 1 - (1 - rel) * .85
+        if rel.min() < .985:
+            for i, c in enumerate("rgb"):
+                w = int(round(255 * max(.72, float(rel[i]))))
+                lv[c] = [0, 100, w]
+                a[:, i] = np.minimum(255, a[:, i] * 255 / w)
+    lo, hi = float(np.percentile(a.min(axis=1), .4)), float(np.percentile(a.max(axis=1), 99.6))
+    lo, hi = min(lo, 70.0), max(hi, 150.0)
+    b, w = (int(lo) if lo >= 4 else 0), (int(math.ceil(hi)) if hi <= 251 else 255)
+    lum = np.clip((a @ np.array([.299, .587, .114], np.float32) - b) / (w - b), 0, 1)
+    med, g = float(np.median(lum)), 100
+    if .02 < med < .36:
+        g = int(round(100 * min(1.4, (math.log(med) / math.log(.36)) ** .6)))
+    elif med > .66 and float((lum > .93).mean()) < .2:                    # washed out, but not a white page
+        g = int(round(100 * max(.75, (math.log(med) / math.log(.66)) ** .6)))
+    lv["rgb"] = [b, g, w]
+    return lv
+
+
+# ------------------------------------------------------------------------------------------------ straighten / perspective
+def straighten_scale(w, h, angle) -> float:
+    """How large (0..1) the biggest rectangle with the picture's own proportions is that has no empty corners."""
+    c, s = abs(math.cos(math.radians(angle))), abs(math.sin(math.radians(angle)))
+    return min(w / (w * c + h * s), h / (w * s + h * c))
+
+
+def straighten(im: Image.Image, angle: float, crop=True) -> Image.Image:
+    """Turns the picture clockwise by angle degrees."""
+    im = im.convert("RGBA")
+    if not crop:
+        return im.rotate(-angle, resample=Image.BICUBIC, expand=True, fillcolor=(0, 0, 0, 0))
+    w, h = im.size
+    k = straighten_scale(w, h, angle)
+    nw, nh = max(1, int(w * k) - (2 if angle else 0)), max(1, int(h * k) - (2 if angle else 0))
+    x, y = (w - nw) // 2, (h - nh) // 2
+    return im.rotate(-angle, resample=Image.BICUBIC).crop((x, y, x + nw, y + nh))
+
+
+def quad_ok(q) -> bool:
+    """Four corners in order (clockwise from the top left) that form a convex area with some size."""
+    for i in range(4):
+        (ax, ay), (bx, by), (cx, cy) = q[i], q[(i + 1) % 4], q[(i + 2) % 4]
+        if (bx - ax) * (cy - by) - (by - ay) * (cx - bx) < 25:
+            return False
+    return True
+
+
+def perspective(im: Image.Image, quad, shape=0.0) -> Image.Image:
+    """Stretches the four-cornered area flat. shape = width / height of the result, 0 = judged from the edges."""
+    d = lambda i, j: math.hypot(quad[i][0] - quad[j][0], quad[i][1] - quad[j][1])  # noqa: E731
+    w, h = max(d(0, 1), d(3, 2)), max(d(0, 3), d(1, 2))
+    if shape:
+        area = w * h
+        w, h = math.sqrt(area * shape), math.sqrt(area / shape)
+    w, h = max(2, min(12000, round(w))), max(2, min(12000, round(h)))
+    rows, rhs = [], []
+    for (x, y), (u, v) in zip(((0, 0), (w, 0), (w, h), (0, h)), quad):
+        rows += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+        rhs += [u, v]
+    k = np.linalg.solve(np.array(rows, dtype=np.float64), np.array(rhs, dtype=np.float64))
+    return im.convert("RGBA").transform((w, h), Image.PERSPECTIVE, tuple(k), Image.BICUBIC)
+
+
+def _pointwise(strip: np.ndarray, p: dict, luts=None) -> np.ndarray:
+    d = strip.astype(np.float32) if luts is None else np.stack([luts[i][strip[..., i]] for i in range(3)], axis=-1)
     r, g, b = d[..., 0], d[..., 1], d[..., 2]
     br, cof, saf = float(p["brightness"]), p["contrast"] / 100.0, p["saturation"] / 100.0
     hi, sh, wb, ti, dh, sep = p["highlights"], p["shadows"], p["whitebalance"], p["tint"], p["dehaze"], p["sepia"] / 100.0
@@ -131,18 +302,30 @@ def grain(rgb: np.ndarray, amount: float, seed=None) -> np.ndarray:
     return out
 
 
-def process(rgb: np.ndarray, params: dict, seed=None) -> np.ndarray:
+def process(rgb: np.ndarray, params: dict, seed=None, cache=None) -> np.ndarray:
     """rgb: HxWx3 uint8 -> processed HxWx3 uint8. Same order as the original studio:
-    tone / colour -> clarity -> sharpness -> vignette -> grain."""
+    tone / colour -> clarity -> sharpness -> vignette -> grain, with noise reduction and single colours first.
+    cache: a dict kept by the caller for one picture, so the slow noise reduction is not repeated for every slider."""
     p = dict(DEFAULTS)
     p.update(params or {})
     if is_default(p):
         return rgb
     h, w = rgb.shape[:2]
+    orig = rgb
+    if p["denoise"] > 0:
+        if cache is not None and cache.get("denoise") == p["denoise"]:
+            rgb = cache["rgb"]
+        else:
+            rgb = SL.denoise(rgb, p["denoise"])
+            if cache is not None:
+                cache.update(denoise=p["denoise"], rgb=rgb)
+    if p["hsl"] != DEFAULTS["hsl"]:
+        rgb = SL.apply_hsl(rgb, p["hsl"])
     out = np.empty_like(rgb)
+    luts = tone_luts(p)
     step = max(1, 1_500_000 // max(1, w))
     for y in range(0, h, step):
-        out[y:y + step] = _pointwise(rgb[y:y + step], p)
+        out[y:y + step] = _pointwise(rgb[y:y + step], p, luts)
     if p["clarity"] > 0:
         out = clarity(out, p["clarity"])
     if p["sharpness"] > 0:
@@ -151,6 +334,11 @@ def process(rgb: np.ndarray, params: dict, seed=None) -> np.ndarray:
         out = vignette(out, p["vignette"])
     if p["grain"] > 0:
         out = grain(out, p["grain"], seed)
+    if p["mask"] is not None:
+        m = p["mask"].at(w, h)
+        for y in range(0, h, step):
+            a = m[y:y + step, :, None].astype(np.uint16)
+            out[y:y + step] = ((out[y:y + step] * a + orig[y:y + step] * (255 - a) + 127) // 255).astype(np.uint8)
     return out
 
 
