@@ -78,6 +78,10 @@ def _draw(kind: str, p: QPainter, c: str):
         p.drawLine(9, 7, 9, 25); p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(25, 7), QPointF(25, 25), QPointF(12, 16)]))
     elif kind == "stepfwd":
         p.drawLine(23, 7, 23, 25); p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(7, 7), QPointF(7, 25), QPointF(20, 16)]))
+    elif kind == "studio":                      # a picture with adjustment sliders under it
+        p.drawRect(R(5, 4, 22, 14)); p.drawPolyline(QPolygonF([QPointF(6, 17), QPointF(12, 10), QPointF(16, 14), QPointF(20, 9), QPointF(26, 16)]))
+        p.drawLine(5, 23, 27, 23); p.drawLine(5, 28, 27, 28)
+        p.setBrush(QColor(c)); p.drawEllipse(R(9, 21, 4, 4)); p.drawEllipse(R(19, 26, 4, 4))
     elif kind == "video":
         p.drawRect(R(4, 8, 17, 16)); p.setBrush(QColor(c)); p.drawPolygon(QPolygonF([QPointF(23, 14), QPointF(28, 10), QPointF(28, 22), QPointF(23, 18)]))
     elif kind == "step":

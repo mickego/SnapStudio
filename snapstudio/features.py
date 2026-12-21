@@ -41,6 +41,7 @@ class FeaturesMixin:
         self.dock.open_requested.connect(self.open_history)
         self.dock.copy_requested.connect(self.history_copy)
         self.dock.ocr_requested.connect(self.history_ocr)
+        self.dock.studio_requested.connect(self.history_studio)
         self.dock.save_requested.connect(self.history_save)
         self.dock.merge_requested.connect(self.history_merge)
         self.dock.slideshow_requested.connect(self.history_slideshow)
@@ -331,6 +332,11 @@ class FeaturesMixin:
         e = self.history.get(eid)
         if e:
             QApplication.clipboard().setImage(self.history.image(e))
+
+    def history_studio(self, eid):
+        e = self.history.get(eid)
+        if e:
+            self.open_studio(image=self.history.image(e), title="Studio: " + e["desc"])
 
     def history_ocr(self, eid):
         e = self.history.get(eid)

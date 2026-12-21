@@ -21,3 +21,26 @@ allt nytt sedan baslinjen, så du behöver bara den senaste.
 - Efter att en stämpel placerats byts verktyget till Markera, så nästa klick flyttar stämpeln i stället för att rita med det förra verktyget.
 - Samma fel rättat i **Spara som** för JPG/WebP: kvalitetsrutan kraschade på samma sätt och filen sparades inte.
 - Filer: mainwindow.py.
+
+### 2026-12-21 – Snabbare väg till Bildstudion
+- Ny knapp **Bildstudio** längst upp till höger i fönstret, alltid synlig, och kortkommandot **Ctrl+I**. Bilden du tittar på öppnas direkt i Bildstudion; om ingen bild är öppen får du välja en fil.
+- Pilen på knappen: bilden i aktuell flik, välj en fil, eller bilden i urklipp.
+- Ny knapp **Bildstudio - redigera valfri bild** på startsidan.
+- Högerklicka på en bild i panelen Bilder > **Öppna i Bildstudion**, eller högerklicka på en flik > **Öppna den här bilden i Bildstudion**.
+- Menyvalen under Arkiv finns kvar. Bildstudion har fått en egen ikon, och hjälpen är uppdaterad.
+- Filer: mainwindow.py, history.py, features.py, icons.py, help_content.py, lang/sv.json.
+
+### 2026-12-21 – Skärpa och förstora med AI, direkt på datorn
+- Nytt: **Skärpa och förstora (AI)...** i Bildstudion (under Storlek) och i menyn Bild. En AI-modell (Real-ESRGAN) återskapar kanter och detaljer. Inget internet och ingen Gemini-nyckel behövs, och inga bilder lämnar datorn.
+- Skärp i samma storlek, eller förstora 2x, 3x, 4x eller till egen bredd (högst 100 miljoner pixlar).
+- Förhandsvisning före/efter med linje att dra i, reglage för Styrka och Brusreducering, beräknad tid och Avbryt. Ctrl+Z ångrar.
+- Metoden **Klassisk** (utan AI) är snabb, skärper utan breda ljusa kanter och fungerar även om AI-motorn saknas.
+- Använder grafikkortet om det går, annars processorn (cirka 25 sekunder för 1920 x 1080 på 4 kärnor).
+- AI:n gissar detaljer: mycket liten eller suddig text kan bli fel bokstäver. Kontrollera i förhandsvisningen.
+- Kör `pip install -r requirements.txt` igen efter uppackningen (nytt paket: onnxruntime-directml, kräver Python 3.11+). exe-filen blir cirka 30 MB större.
+- Testat på Linux med processor. Windows, grafikkort och exe-bygget är inte testade ännu; bygget på GitHub provar nu AI-motorn automatiskt.
+- Filer: enhance.py, enhance_ui.py och models/ (nya), studio.py, mainwindow.py, __init__.py, help_content.py, lang/sv.json, requirements.txt, build.bat, .github/workflows/build.yml.
+
+### 2026-12-21 – Kortkommandokrock rättad
+- **Ctrl+Shift+O** var satt på både Öppna video och Känn igen text i bilden, så inget av dem fungerade pålitligt. Ctrl+Shift+O öppnar nu bara video, och **Känn igen text i bilden** har fått **Ctrl+T**.
+- Filer: mainwindow.py.

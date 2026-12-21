@@ -151,6 +151,8 @@ class StudioTab(EditorTab):
         r.addWidget(self.keep)
         r.addWidget(self._btn(tr("Change"), self.apply_resize))
         v.addLayout(r)
+        v.addWidget(self._btn(tr("Sharpen and enlarge (AI)..."), self.enhance,
+                              tr("Rebuilds edges and details with an AI model on this computer - no internet and no API key needed")))
         return g
 
     def _grp_adjust(self):
@@ -452,6 +454,10 @@ class StudioTab(EditorTab):
         if (w, h) == self.image_size():
             return
         self.apply_op(lambda im: imaging.resize(im, w, h), tr("Resized to {w} x {h}").replace("{w}", str(w)).replace("{h}", str(h)), True)
+
+    def enhance(self):
+        from .enhance_ui import run
+        run(self, self.main.cfg, self.main)
 
     # ------------------------------------------------------------------ export
     def _export_dims(self):

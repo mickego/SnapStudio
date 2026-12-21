@@ -70,6 +70,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._tab_changed)
+        self.tabs.tabBar().setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tabs.tabBar().customContextMenuRequested.connect(self._tab_menu)
         self.stack.addWidget(self._welcome())
         self.stack.addWidget(self.tabs)
         self.setCentralWidget(self.stack)
@@ -108,6 +110,11 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             b.setIconSize(QSize(28, 28)); b.setMinimumHeight(64); b.setMinimumWidth(200)
             b.clicked.connect(lambda _=False, k=key: self._welcome_click(k))
             grid.addWidget(b, i // 3, i % 3)
+        b = QPushButton(icon("studio"), "  Image Studio - edit any picture")
+        b.setObjectName("card"); b.setProperty("ik", "studio"); b.setCursor(Qt.PointingHandCursor)
+        b.setIconSize(QSize(28, 28)); b.setMinimumHeight(64)
+        b.clicked.connect(lambda: self._welcome_click("studio"))
+        grid.addWidget(b, len(items) // 3, 0, 1, 3)
         holder = QWidget(); holder.setLayout(grid); holder.setMaximumWidth(720)
         lay.addWidget(holder, 0, Qt.AlignCenter)
         lay.addSpacing(18)
@@ -146,6 +153,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             self.open_dialog()
         elif key == "video":
             self.open_video_dialog()
+        elif key == "studio":
+            self.open_studio()
         elif key == "ocr":
             self.start_capture("region", "ocr")
         else:
@@ -196,9 +205,12 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.a_send = {k: A(lbl, lambda k=k: self.send_to(k), None, "copy", tip="Puts the picture into " + lbl.split(" ")[-1] + " (Windows; the program must be installed)")
                        for k, lbl in (("word", "Send to Word"), ("powerpoint", "Send to PowerPoint"),
                                       ("excel", "Send to Excel"), ("outlook", "Send to Outlook (new e-mail)"))}
-        self.a_studio = A("Image Studio (edit any picture)...", self.open_studio, None, "copy",
+        self.a_studio_quick = A("Image Studio", self.studio_quick, "Ctrl+I", "studio",
+                                tip="Opens the picture you are looking at in Image Studio, or asks for a picture if none is open (Ctrl+I)")
+        self.a_studio_clip = A("Picture from the clipboard in Image Studio", self.studio_from_clipboard, None, "studio")
+        self.a_studio = A("Image Studio (edit any picture)...", self.open_studio, None, "studio",
                           tip="A tab where you load any picture and edit it: sliders, crop, size, export, and the AI functions")
-        self.a_studio_cur = A("Open this picture in Image Studio", self.studio_from_current, None, "copy",
+        self.a_studio_cur = A("Open this picture in Image Studio", self.studio_from_current, None, "studio",
                               tip="Copies the picture of the current tab into a new Image Studio tab")
         self.a_slide = A("Slideshow / film from pictures...", lambda: self.slideshow(), None, "copy",
                          tip="Make a video from a number of pictures (files, open tabs, history): time per picture, transition, zoom, music")
@@ -221,7 +233,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.a_front = A("Bring to front", lambda: self.cur() and self.cur().scene.reorder(True), "Ctrl+]")
         self.a_back = A("Send to back", lambda: self.cur() and self.cur().scene.reorder(False), "Ctrl+[")
         self.a_settings = A("Settings...", self.open_settings, "Ctrl+,", "settings")
-        self.a_ocr_img = A("Recognise text in image", self.ocr_image, "Ctrl+Shift+O", "ocr")
+        self.a_ocr_img = A("Recognise text in image", self.ocr_image, "Ctrl+T", "ocr")
         self.a_zin = A("Zoom in", lambda: self.cur() and self.cur().view.zoom_by(1.25), "Ctrl+=")
         self.a_zout = A("Zoom out", lambda: self.cur() and self.cur().view.zoom_by(0.8), "Ctrl+-")
         self.a_fit = A("Fit to window", lambda: self.cur() and self.cur().view.fit(True), "Ctrl+0")
@@ -263,8 +275,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         sm.addActions(list(self.a_send.values()))
         m.addAction(self.a_combine)
         m.addAction(self.a_slide)
-        m.addAction(self.a_studio)
-        m.addAction(self.a_studio_cur)
+        m.addActions([self.a_studio_quick, self.a_studio, self.a_studio_cur, self.a_studio_clip])
         m.addSeparator()
         m.addActions([self.a_close, self.a_quit])
         m = mb.addMenu("&Edit")
@@ -291,6 +302,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         I = self._act
         m.addAction(self.tool_actions["crop"])
         m.addActions([I("Auto-crop borders", self.op_autocrop), I("Resize...", self.op_resize),
+                      I("Sharpen and enlarge (AI)...", self.op_enhance),
                       I("Canvas size...", self.op_canvas)])
         r = m.addMenu("Rotate / flip")
         r.addActions([I("Rotate 90° clockwise", lambda: self.op(lambda im: im.rotate(-90, expand=True), "Rotated", True), "Ctrl+R"),
@@ -326,6 +338,14 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         tb.addActions([self.a_region, self.a_window, self.a_element, self.a_full, self.a_free, self.a_scroll, self.a_ocr_cap])
         tb.addWidget(self.delay_box)
         tb.addSeparator()
+        self.studio_btn = QToolButton()
+        self.studio_btn.setDefaultAction(self.a_studio_quick)
+        self.studio_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.studio_btn.setPopupMode(QToolButton.MenuButtonPopup)
+        self.studio_menu = QMenu(self.studio_btn)
+        self.studio_menu.addActions([self.a_studio_cur, self.a_studio, self.a_studio_clip])
+        self.studio_btn.setMenu(self.studio_menu)
+        self.menuBar().setCornerWidget(self.studio_btn, Qt.TopRightCorner)   # always visible, takes no room from the toolbar
         tb.addActions([self.a_open, self.a_save, self.a_copy, self.a_undo, self.a_redo, self.a_settings])
         self.add_ai_toolbutton(tb)
         self.addToolBar(Qt.TopToolBarArea, tb)
@@ -725,6 +745,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             a.setEnabled(has)
         for a in self.tool_actions.values():
             a.setEnabled(has)
+        self.a_studio_cur.setEnabled(self._studio_source(t))
         self.a_folder.setEnabled(has and bool(t.path))
         self.a_undo.setEnabled(has and t.can_undo())
         self.a_redo.setEnabled(has and t.can_redo())
@@ -861,9 +882,36 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.show_front()
         return t
 
+    @staticmethod
+    def _studio_source(t) -> bool:
+        """True if the tab holds a picture that can be sent to Image Studio (not a video, not already a studio tab)."""
+        return t is not None and not getattr(t, "is_video", False) and not getattr(t, "is_studio", False)
+
+    def studio_quick(self):
+        """Button at the top right / Ctrl+I: the picture in the current tab, otherwise ask for a file."""
+        return self.studio_from_current() if self._studio_source(self.cur()) else self.open_studio()
+
+    def studio_from_clipboard(self):
+        img = QApplication.clipboard().image()
+        if img.isNull():
+            self.statusBar().showMessage("No image on the clipboard.", 4000)
+            return None
+        return self.open_studio(image=img, title="Studio: " + tr("Clipboard"))
+
+    def _tab_menu(self, pos):
+        i = self.tabs.tabBar().tabAt(pos)
+        if i < 0:
+            return
+        self.tabs.setCurrentIndex(i)
+        m = QMenu(self)
+        m.addActions([self.a_studio_cur, self.a_save, self.a_copy])
+        m.addSeparator()
+        m.addAction(self.a_close)
+        m.exec(self.tabs.tabBar().mapToGlobal(pos))
+
     def studio_from_current(self):
         t = self.cur()
-        if t is None or getattr(t, "is_video", False):
+        if not self._studio_source(t):
             return None
         return self.open_studio(image=t.export_image(), title="Studio: " + t.title_text)
 
@@ -1066,6 +1114,16 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         if d.exec():
             nw, nh, m = d.w.value(), d.h.value(), d.method.currentText()
             self.op(lambda im: imaging.resize(im, nw, nh, m), f"Resized to {nw} x {nh}", True)
+
+    def op_enhance(self):
+        t = self.cur()
+        if not t:
+            return
+        if getattr(t, "is_video", False):
+            self.statusBar().showMessage("Image operations are not available for video tabs.", 5000)
+            return
+        from .enhance_ui import run
+        run(t, self.cfg, self)
 
     def op_canvas(self):
         t = self.cur()

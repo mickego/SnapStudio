@@ -9,5 +9,7 @@ winrt-Windows.Globalization; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging; sys_platform == "win32"
 winrt-Windows.Media.Ocr; sys_platform == "win32"
 winrt-Windows.Storage.Streams; sys_platform == "win32"
+onnxruntime-directml>=1.20; sys_platform == "win32" and python_version >= "3.11"   # AI sharpen / enlarge (offline; graphics card or processor)
+onnxruntime>=1.20; sys_platform != "win32"
 imageio-ffmpeg>=0.4.9   # MP4 screen recording (bundles ffmpeg)
 soundcard>=0.4.4   # optional: sound (microphone / system audio) in screen recordings

@@ -245,6 +245,7 @@ class HistoryDock(QDockWidget):
     save_requested = Signal(list)
     copy_requested = Signal(str)
     ocr_requested = Signal(str)
+    studio_requested = Signal(str)
     index_all_requested = Signal()
 
     def __init__(self, store: HistoryStore, parent=None):
@@ -418,6 +419,8 @@ class HistoryDock(QDockWidget):
             return
         m = QMenu(self)
         m.addAction("Open", lambda: [self.open_requested.emit(i) for i in ids])
+        if any(e["id"] == ids[0] and e.get("kind", "image") == "image" for e in self.store.entries):
+            m.addAction("Open in Image Studio", lambda: self.studio_requested.emit(ids[0]))
         m.addAction("Copy image", lambda: self.copy_requested.emit(ids[0]))
         m.addAction("Read text (OCR)", lambda: self.ocr_requested.emit(ids[0]))
         m.addAction("Save as...", lambda: self.save_requested.emit(ids))
