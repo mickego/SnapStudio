@@ -8,7 +8,7 @@ from PIL import Image, ImageOps
 from PySide6.QtCore import QSize, QTimer, Qt, QUrl, QRectF
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QImage, QKeySequence, QPainter
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QLabel,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QStackedWidget,
                                QSystemTrayIcon, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -401,8 +401,27 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.p_sel_shape.setCurrentIndex(max(0, self.p_sel_shape.findData(tp.get("sel_shape", "rect"))))
         self.p_sel_tol = QSpinBox(); self.p_sel_tol.setRange(0, 255); self.p_sel_tol.setValue(int(tp.get("sel_tol", 32)))
         self.p_sel_tol.setPrefix(tr("Tolerance ")); self.p_sel_tol.setToolTip(tr("Magic wand: how much a colour may differ and still be selected"))
-        self.sel_acts = [pb.addSeparator(), pb.addWidget(QLabel(" " + tr("Selection") + " ")), pb.addWidget(self.p_sel_shape)]
-        self.sel_tol_act = pb.addWidget(self.p_sel_tol)
+        # put the selection options first in the bar so they are never hidden in the overflow menu
+        first = pb.actions()[0]
+        self.sel_acts = [pb.insertWidget(first, QLabel(" " + tr("Selection") + " ")), pb.insertWidget(first, self.p_sel_shape)]
+        self.sel_tol_act = pb.insertWidget(first, self.p_sel_tol)
+        self.sel_acts.append(pb.insertSeparator(first))
+        # the tool button gets a drop-down arrow with all the shapes too
+        self.sel_menu = QMenu(self)
+        self.sel_menu_group = QActionGroup(self)
+        for key, label in SHAPES:
+            a = self.sel_menu.addAction(icon("sel_" + key), tr(label))
+            a.setCheckable(True)
+            a.setData(key)
+            a.setChecked(key == self.p_sel_shape.currentData())
+            self.sel_menu_group.addAction(a)
+            a.triggered.connect(lambda _=False, k=key: self.p_sel_shape.setCurrentIndex(self.p_sel_shape.findData(k)) if
+                                self.p_sel_shape.currentData() != k else self._sel_shape_changed())
+        for tb in self.findChildren(QToolBar):
+            btn = tb.widgetForAction(self.tool_actions["marquee"])
+            if btn is not None:
+                btn.setMenu(self.sel_menu)
+                btn.setPopupMode(QToolButton.MenuButtonPopup)
         self.p_sel_shape.currentIndexChanged.connect(self._sel_shape_changed)
         self.p_sel_tol.valueChanged.connect(self._sel_tol_changed)
         self._sync_sel_bar(None)
@@ -410,6 +429,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
     def _sel_shape_changed(self, _i=0):
         key = self.p_sel_shape.currentData()
         self.tool_props["sel_shape"] = key
+        for a in self.sel_menu_group.actions():
+            a.setChecked(a.data() == key)
         t = self.cur()
         if t:
             t.scene.finish_lasso(cancel=True)
@@ -588,7 +609,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         from .stamps import StampDialog
         from .items import TextItem
         d = StampDialog(self)
-        if d.exec() != d.Accepted or not d.chosen:
+        if d.exec() != QDialog.DialogCode.Accepted or not d.chosen:
             return
         sc = t.scene
         props = sc.props_for("text")
@@ -603,6 +624,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         sc.clearSelection()
         it.setSelected(True)
         sc.commit()
+        t.set_tool("select")                     # so the next click moves the stamp instead of drawing
         self.tool_actions["select"].setChecked(True)
 
     def _fill_tokens(self, text: str, counter: int | None = None) -> str:
@@ -673,6 +695,10 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
             self._update_actions()
 
     def _tool_changed(self, tab, name):
+        if name == "marquee:next":
+            if tab is self.cur():
+                self.p_sel_shape.setCurrentIndex((self.p_sel_shape.currentIndex() + 1) % self.p_sel_shape.count())
+            return
         if tab is self.cur():
             self._sync_brush()
             self._sync_sel_bar(name)
@@ -945,7 +971,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         quality = self.cfg.get("jpeg_quality")
         if fmt in imaging.LOSSY and (save_as or not t.path):
             d = ExportDialog(img, fmt, quality, self)
-            if d.exec() != d.Accepted:
+            if d.exec() != QDialog.DialogCode.Accepted:
                 return False
             quality = d.quality()
             self.cfg.set("jpeg_quality", quality)

@@ -845,6 +845,9 @@ class CanvasView(QGraphicsView):
             sc.delete_selected()
             return
         if k in TOOL_KEYS and e.modifiers() == Qt.NoModifier:
+            if TOOL_KEYS[k] == "marquee" and sc.tool == "marquee":
+                self.tool_request.emit("marquee:next")      # F again: next selection shape
+                return
             self.tool_request.emit(TOOL_KEYS[k])
             return
         if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down) and sc.selectedItems():
@@ -1062,6 +1065,9 @@ class EditorTab(QWidget):
 
     # ---- tools ----
     def set_tool(self, tool: str):
+        if tool == "marquee:next":
+            self.tool_changed.emit(tool)
+            return
         if tool == "stamp":
             self.stamp_request.emit()
             return
