@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsItem, QInputDialog
 
 from .i18n import tr
-from .items import ANN_TYPES, LineItem, PathItem, PolyItem, RectItem, TextItem
+from .items import ANN_TYPES, ImageItem, LineItem, PathItem, PolyItem, RectItem, TextItem
 
 NO_XFORM_KINDS = ("blur", "spotlight", "magnify")           # these depend on the picture underneath, so they stay upright
 HANDLE = 10.0
@@ -140,7 +140,18 @@ class TransformBox(QGraphicsItem):
         c = f.center()
         return {"tl": f.topLeft(), "t": QPointF(c.x(), f.top()), "tr": f.topRight(), "r": QPointF(f.right(), c.y()),
                 "br": f.bottomRight(), "b": QPointF(c.x(), f.bottom()), "bl": f.bottomLeft(), "l": QPointF(f.left(), c.y()),
-                "rot": QPointF(c.x(), f.top() - 28 / self._z())}
+                "rot": self._rot_handle(f)}
+
+    def _rot_handle(self, f: QRectF) -> QPointF:
+        """Above the frame; below or inside it when there is no room to show it above."""
+        d, x = 28 / self._z(), f.center().x()
+        views = self.sc.views()
+        if views:
+            seen = views[0].mapToScene(views[0].viewport().rect()).boundingRect()
+            m = HANDLE / self._z()
+            if f.top() - d - m < seen.top():
+                return QPointF(x, f.bottom() + d if f.bottom() + d + m <= seen.bottom() else f.top() + d)
+        return QPointF(x, f.top() - d)
 
     def _hr(self, pt) -> QRectF:
         s = HANDLE * 1.5 / self._z()
@@ -174,7 +185,7 @@ class TransformBox(QGraphicsItem):
         p.drawRect(f)
         hs = self._handles()
         p.setPen(QPen(QColor("#2a62d9"), 1.2 / z))
-        p.drawLine(hs["rot"], QPointF(f.center().x(), f.top()))
+        p.drawLine(hs["rot"], hs["b"] if hs["rot"].y() > f.bottom() else hs["t"])
         s = HANDLE / z
         for k, pt in hs.items():
             if k == "rot":
@@ -231,11 +242,17 @@ class TransformBox(QGraphicsItem):
                 if not (e.modifiers() & Qt.AltModifier):
                     s = max(abs(sx), abs(sy))
                     sx, sy = math.copysign(s, sx), math.copysign(s, sy)
+            elif any(isinstance(i, ImageItem) and self._tilted(s[0]) for i, s in d["S"].items()):
+                sx = sy = sx if hx is not None else sy         # a tilted picture would be skewed by stretching one side
             sx = sx if abs(sx) > 0.02 else 0.02
             sy = sy if abs(sy) > 0.02 else 0.02
             T = scale_t(QPointF(ax, ay), sx, sy)
         apply(d["items"], T, d["S"])
         e.accept()
+
+    @staticmethod
+    def _tilted(t: QTransform) -> bool:
+        return min(abs(t.m11()) + abs(t.m22()), abs(t.m12()) + abs(t.m21())) > 1e-3
 
     def mouseReleaseEvent(self, e):
         if self._drag is not None:

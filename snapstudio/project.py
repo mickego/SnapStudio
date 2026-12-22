@@ -2,38 +2,21 @@
 
 Image project: the picture (PNG, embedded) + every annotation object.
 Video project: a link to the video file + annotations with timing, trim, speed segments, zooms and tracking."""
-import base64
 import json
 import os
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from . import vidgrade
-from .items import item_from_dict
+from .items import image_from_b64, image_to_b64, item_from_dict, json_dict
 
 EXT = ".snapproj"
 VERSION = 1
 
 
-def _png_b64(img: QImage) -> str:
-    ba = QByteArray()
-    buf = QBuffer(ba)
-    buf.open(QIODevice.WriteOnly)
-    img.save(buf, "PNG")
-    return base64.b64encode(bytes(ba)).decode("ascii")
-
-
-def _img_from_b64(s: str) -> QImage:
-    img = QImage()
-    img.loadFromData(base64.b64decode(s), "PNG")
-    return img
-
-
 def tab_to_dict(tab, project_path: str) -> dict:
     sc = tab.scene
-    items = [i.to_dict() for i in sc.ann_items()]
+    items = [json_dict(i.to_dict()) for i in sc.ann_items()]
     d = {"app": "SnapStudio", "version": VERSION, "title": tab.title_text, "step": sc.step, "items": items}
     if getattr(tab, "is_video", False):
         base = os.path.dirname(os.path.abspath(project_path))
@@ -47,7 +30,7 @@ def tab_to_dict(tab, project_path: str) -> dict:
                  speed=[list(s) for s in tab.speed_segments], markers=list(getattr(tab, "markers", [])),
                  zooms=[dict(z) for z in tab.zooms], grades=vidgrade.to_json(tab.grades))
     else:
-        d.update(type="image", image=_png_b64(sc.base_image), size=[sc.base_image.width(), sc.base_image.height()])
+        d.update(type="image", image=image_to_b64(sc.base_image), size=[sc.base_image.width(), sc.base_image.height()])
     return d
 
 
@@ -140,7 +123,7 @@ class ProjectMixin:
                 self.tabs.setCurrentIndex(i)
                 return tb
         if d["type"] == "image":
-            img = _img_from_b64(d["image"])
+            img = image_from_b64(d["image"])
             if img.isNull():
                 QMessageBox.warning(self, "Open project", "The picture inside the project could not be read.")
                 return None

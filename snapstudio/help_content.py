@@ -90,6 +90,13 @@ Drag the small squares afterwards to reshape. Polygons can be filled.</li>
 Hold <b>Shift</b> to add to the selection and <b>Alt</b> to subtract from it. A click without dragging, or <b>Esc</b>, deselects.</p>
 <p><b>Ctrl+C</b> (or <b>Copy and save as clip</b> in the bar above the picture) copies the selected part - with your annotations, transparent outside round and free shapes - and saves it as a <b>clip in the Captures panel</b> on the right.
 The bar also has <b>Copy only</b>, <b>Open in new tab</b>, <b>Crop to selection</b> and <b>Invert</b>.</p>
+<h2>Paste a picture into the picture</h2>
+<p>Put another picture on top of the one you have open, as an <b>object</b> you can move, resize, rotate, mirror and make transparent (Opacity):</p>
+<ul><li><b>From the Captures panel:</b> right-click a clip &gt; <b>Paste into the open picture</b>. With several tabs open you can also choose <b>Paste into another open picture</b>.</li>
+<li><b>From the clipboard:</b> press <b>Ctrl+Shift+V</b>, or right-click in the picture &gt; <b>Paste here</b>. (Ctrl+V still opens the clipboard as a new picture.)</li>
+<li><b>From a file:</b> Edit &gt; <b>Insert picture from file...</b></li></ul>
+<p>Drag a corner to resize with the proportions kept (hold Alt for free), a side to stretch, the round handle to rotate. <b>Reset rotation / size / mirroring</b> gives back the original size. Right-click the object for more, Delete removes it.
+A picture that would cover everything is shown smaller at first. Save a project (.snapproj) to keep the object editable; a saved PNG or JPG contains the finished picture. It works in video tabs too.</p>
 <h2>Copy objects between tabs</h2>
 <p>Select objects, press <b>Ctrl+Shift+C</b>, go to another image or video tab and press <b>Ctrl+Shift+V</b>.
 Works between images and videos (timing is kept video to video).</p>"""),
@@ -245,6 +252,13 @@ Dra i de små rutorna efteråt för att forma om. Polygoner kan fyllas.</li>
 Håll <b>Shift</b> för att lägga till i markeringen och <b>Alt</b> för att dra ifrån. Ett klick utan att dra, eller <b>Esc</b>, avmarkerar.</p>
 <p><b>Ctrl+C</b> (eller <b>Kopiera och spara som klipp</b> i raden ovanför bilden) kopierar den markerade delen - med dina markeringar, genomskinligt utanför runda och fria former - och sparar den som ett <b>klipp i panelen Bilder</b> till höger.
 Raden har också <b>Bara kopiera</b>, <b>Öppna i ny flik</b>, <b>Beskär till markering</b> och <b>Invertera</b>.</p>
+<h2>Klistra in en bild i bilden</h2>
+<p>Lägg en annan bild ovanpå den du har öppen, som ett <b>objekt</b> du kan flytta, ändra storlek på, rotera, spegla och göra genomskinligt (Genomskinlighet):</p>
+<ul><li><b>Från panelen Bilder:</b> högerklicka på ett klipp &gt; <b>Klistra in i den öppna bilden</b>. Med flera flikar öppna kan du också välja <b>Klistra in i en annan öppen bild</b>.</li>
+<li><b>Från urklipp:</b> tryck <b>Ctrl+Shift+V</b>, eller högerklicka i bilden &gt; <b>Klistra in här</b>. (Ctrl+V öppnar som förut urklipp som en ny bild.)</li>
+<li><b>Från en fil:</b> Redigera &gt; <b>Infoga bild från fil...</b></li></ul>
+<p>Dra i ett hörn för att ändra storlek med behållna proportioner (håll Alt för fritt), i en sida för att sträcka, i det runda handtaget för att rotera. <b>Återställ rotation / storlek / spegling</b> ger tillbaka originalstorleken. Högerklicka på objektet för fler val, Delete tar bort det.
+En bild som skulle täcka allt visas först förminskad. Spara som projekt (.snapproj) för att kunna ändra objektet senare; en sparad PNG eller JPG innehåller den färdiga bilden. Fungerar även i videoflikar.</p>
 <h2>Kopiera objekt mellan flikar</h2>
 <p>Markera objekt, tryck <b>Ctrl+Shift+C</b>, gå till en annan bild- eller videoflik och tryck <b>Ctrl+Shift+V</b>.
 Fungerar mellan bilder och videor (tider behålls från video till video).</p>"""),

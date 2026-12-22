@@ -76,3 +76,17 @@ allt nytt sedan baslinjen, så du behöver bara den senaste.
 - Lagningspensel, perspektiv, "Del av bilden" och AI-skärpa finns fortfarande bara för stillbilder.
 - Testat på Linux, inte på Windows.
 - Filer: vidgrade.py och vidgrade_ui.py (nya), videoedit.py, videoengine.py, project.py, studio.py, studio_extra.py, mainwindow.py, help_content.py, lang/sv.json.
+
+### 2026-12-22 – Klistra in bilder som objekt i en öppen bild
+- En bild kan nu läggas ovanpå en öppen bild som ett **objekt**: flytta, ändra storlek, rotera, spegla, gör genomskinlig, duplicera, lägg längst fram eller bak, ta bort. Ctrl+Z ångrar.
+- **Från panelen Bilder:** högerklicka på ett klipp > **Klistra in i den öppna bilden**, eller **Klistra in i en annan öppen bild** om flera flikar är öppna. Där finns också **Klistra in från urklipp i den öppna bilden**.
+- **Från urklipp:** **Ctrl+Shift+V**, eller högerklicka i bilden > **Klistra in här**. Även bildfiler kopierade i Utforskaren fungerar. Ctrl+V öppnar som förut urklipp som en ny bild.
+- **Från fil:** Redigera > **Infoga bild från fil...**
+- Ny högerklicksmeny i själva bilden, med valen för det objekt du klickar på.
+- Hörnen behåller proportionerna (Alt = fritt). En bild som skulle täcka allt visas först förminskad; **Återställ rotation / storlek / spegling** ger originalstorleken.
+- Projektfiler (.snapproj) sparar inklistrade bilder som objekt. PNG och JPG innehåller den färdiga bilden. Äldre versioner av SnapStudio kan inte öppna projekt med inklistrade bilder.
+- Oskärpa, förstoringsglas, färgpipetten, trollstaven, smartgrab, textläsning av område, översättning och automatisk maskering tar hänsyn till inklistrade bilder. Radergummit tar inte bort dem.
+- Rotationshandtaget visas under objektet när det inte får plats ovanför.
+- Fungerar även i Bildstudion och i videoredigeraren. Reglagen i Bildstudion ändrar bara bakgrundsbilden, inte den inklistrade.
+- Testat på Linux, inte på Windows.
+- Filer: items.py, editor.py, objclip.py, objxform.py, history.py, features.py, project.py, mainwindow.py, help_content.py, lang/sv.json.

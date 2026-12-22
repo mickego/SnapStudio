@@ -5,14 +5,14 @@ import os
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QRect, QTimer
 
 SNAP = {"on": False}               # "Straighten drawn shapes" setting, set by the main window
-from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QBrush, QPainterPath)
+from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QBrush, QPainterPath, QTransform)
 from PySide6.QtWidgets import (QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
                                QPushButton, QSpinBox, QVBoxLayout, QWidget, QApplication)
 
 from . import imaging
 from . import selection as selmod
-from .items import (AnnBase, BubbleItem, LineItem, PathItem, PolyItem, RectItem, SpotlightItem, TextItem, item_from_dict,
-                    snap_angle, HANDLE_PX)
+from .items import (AnnBase, BubbleItem, ImageItem, LineItem, PathItem, PolyItem, RectItem, SpotlightItem, TextItem, item_from_dict,
+                    picture_part, snap_angle, HANDLE_PX)
 
 RECT_TOOLS = ("rect", "ellipse", "highlight", "redact", "blur", "magnify")
 SPOT_TOOLS = ("spotlight", "spotlight_oval")
@@ -160,6 +160,7 @@ class EditorScene(QGraphicsScene):
         self._sel = None                   # marquee being drawn: {"shape", "op", "start", "pts"}
         self._smart = None                 # SmartGrab for the current base image
         self._smart_img = None
+        self._pic = None                   # (key, picture with the pasted pictures)
         self.smart_level = 1
         self._smart_pos = None
         self._last_wand = None             # (x, y, op, mask before) - re-run when the tolerance changes
@@ -211,6 +212,33 @@ class EditorScene(QGraphicsScene):
             self.addItem(it)
             self._z = max(self._z, it.zValue())
         self.update()
+
+    def picture(self) -> QImage:
+        """The picture including pasted pictures, without text, arrows and other objects."""
+        imgs = [i for i in self.ann_items() if isinstance(i, ImageItem) and i.isVisible()]
+        if not imgs:
+            return self.base_image
+        key = (self.base_image.cacheKey(), [(i.image.cacheKey(), i.opacity(), i.sceneTransform()) for i in imgs])
+        if self._pic is None or self._pic[0] != key:
+            self._pic = (key, picture_part(self, self.base_image.rect()))
+        return self._pic[1]
+
+    def add_picture(self, img: QImage, center: QPointF | None = None) -> ImageItem:
+        """Puts a picture on top as an object; one that would cover everything is shown smaller (its own size is kept)."""
+        it = ImageItem(img, {"opacity": 100, "shadow": False})
+        W, H = self.sceneRect().width(), self.sceneRect().height()
+        w, h = it.rect.width(), it.rect.height()
+        s = min(1.0, W * 0.8 / w, H * 0.8 / h) if w > W or h > H or (w > W * 0.95 and h > H * 0.95) else 1.0
+        c = QPointF(center) if center is not None else self.sceneRect().center()
+        taken = [o.mapToScene(o.rect.center()) for o in self.ann_items() if isinstance(o, ImageItem)]
+        while any((o - c).manhattanLength() < 2 for o in taken):       # not exactly on top of the previous one
+            c += QPointF(24, 24)
+        if s < 1.0:
+            it.setTransform(QTransform.fromScale(s, s))
+        it.setPos(round(c.x() - w * s / 2), round(c.y() - h * s / 2))
+        it.setZValue(self.next_z())
+        self.addItem(it)
+        return it
 
     def remove_annotations(self):
         for it in list(self.ann_items()):
@@ -318,7 +346,7 @@ class EditorScene(QGraphicsScene):
     def _erase_at(self, p: QPointF):
         r = max(6.0, float(self.props.get("width", 4)) * 2 + 4)
         for it in self.ann_items():
-            if not it.isVisible():
+            if not it.isVisible() or isinstance(it, ImageItem):      # a stroke on a pasted picture must not remove the picture
                 continue
             local = it.mapFromScene(p)
             if isinstance(it, PathItem):
@@ -404,9 +432,10 @@ class EditorScene(QGraphicsScene):
         self._apply_area(op, selmod.path_mask(path, w, h), path)
 
     def _smartgrab(self):
-        if self._smart is None or self._smart_img is not self.base_image:
-            self._smart = selmod.SmartGrab(self.base_image)
-            self._smart_img = self.base_image
+        pic = self.picture()
+        if self._smart is None or self._smart_img is not pic:
+            self._smart = selmod.SmartGrab(pic)
+            self._smart_img = pic
         return self._smart
 
     def smart_rect(self, p: QPointF):
@@ -438,7 +467,7 @@ class EditorScene(QGraphicsScene):
         self.sel.mask, self.sel.path = before
         if before[0] is None:
             self.sel.clear()
-        rgb = selmod.qimage_rgb(self.base_image)
+        rgb = selmod.qimage_rgb(self.picture())
         self._apply_area(op, selmod.wand_mask(rgb, x, y, tol), None)
 
     def _sel_begin(self, p: QPointF, mods):
@@ -452,7 +481,7 @@ class EditorScene(QGraphicsScene):
             before = (self.sel.mask, self.sel.path)
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                rgb = selmod.qimage_rgb(self.base_image)
+                rgb = selmod.qimage_rgb(self.picture())
                 self._apply_area(op, selmod.wand_mask(rgb, x, y, int(self.props.get("sel_tol", 32))), None)
             finally:
                 QApplication.restoreOverrideCursor()
@@ -597,7 +626,7 @@ class EditorScene(QGraphicsScene):
             img = self.base_image
             x, y = int(p.x()), int(p.y())
             if 0 <= x < img.width() and 0 <= y < img.height():
-                self.picked.emit(img.pixelColor(x, y))
+                self.picked.emit(self.picture().pixelColor(x, y))
             return
         else:
             return
@@ -729,6 +758,7 @@ TOOL_KEYS = {Qt.Key_V: "select", Qt.Key_P: "pen", Qt.Key_M: "marker", Qt.Key_L: 
 class CanvasView(QGraphicsView):
     zoom_changed = Signal(float)
     tool_request = Signal(str)
+    menu_request = Signal(object, object)          # position in the picture, position on the screen
 
     def __init__(self, scene: EditorScene):
         super().__init__(scene)
@@ -826,6 +856,25 @@ class CanvasView(QGraphicsView):
             e.accept()
             return
         super().mouseReleaseEvent(e)
+
+    def contextMenuEvent(self, e):
+        sc: EditorScene = self.scene()
+        fi = sc.focusItem()
+        if isinstance(fi, TextItem) and fi.editing():
+            super().contextMenuEvent(e)                    # the text's own menu (cut, copy, paste)
+            return
+        e.accept()
+        if sc._poly is not None or sc._sel is not None or sc._creating is not None or sc.crop_item is not None:
+            return
+        pos = self.mapToScene(e.pos())
+        if sc.tool == "select":
+            hit = next((i for i in sc.items(pos) if isinstance(i, (AnnBase, TextItem)) and not isinstance(i, CropItem)), None)
+            if hit is None:
+                sc.clearSelection()
+            elif not hit.isSelected():
+                sc.clearSelection()
+                hit.setSelected(True)
+        self.menu_request.emit(pos, e.globalPos())
 
     def keyPressEvent(self, e):
         sc: EditorScene = self.scene()
@@ -931,7 +980,7 @@ class EditorTab(QWidget):
         self.scene.selectionChanged.connect(self.selection_changed)
         self.scene.picked.connect(self.color_picked)
         self.scene.crop_changed.connect(self._crop_rect_changed)
-        self.scene.ocr_area.connect(lambda r: self.ocr_area.emit(self.scene.base_image.copy(r.toAlignedRect())))
+        self.scene.ocr_area.connect(lambda r: self.ocr_area.emit(self.scene.picture().copy(r.toAlignedRect())))
         self.scene.area_changed.connect(self._area_changed)
 
     def make_scene(self, image: QImage) -> EditorScene:
@@ -1219,7 +1268,7 @@ class EditorTab(QWidget):
     def add_translation_overlays(self, lines):
         """lines: [(rect (x,y,w,h), translated text)] - paints a background box + text over each line."""
         from PySide6.QtGui import QFont, QFontMetricsF
-        img = self.scene.base_image
+        img = self.scene.picture()
         for (x, y, w, h), text in lines:
             if not text.strip():
                 continue
@@ -1246,6 +1295,25 @@ class EditorTab(QWidget):
             ti.setZValue(self.scene.next_z())
             self.scene.addItem(ti)
         self.scene.commit()
+
+    def paste_pictures(self, images: list, center: QPointF | None = None) -> list:
+        """Places pictures as objects (one undo step) in the middle of what is visible, or at center."""
+        images = [i for i in images if not i.isNull()]
+        if not images:
+            return []
+        self.cancel_crop()
+        self.set_tool("select")                    # so the next click moves the picture instead of drawing
+        sc = self.scene
+        if center is None:
+            seen = self.view.mapToScene(self.view.viewport().rect()).boundingRect().intersected(sc.sceneRect())
+            center = (seen if not seen.isEmpty() else sc.sceneRect()).center()
+        items = [sc.add_picture(i, center) for i in images]
+        sc.clearSelection()
+        for it in items:
+            it.setSelected(True)
+        sc.commit()
+        self.view.setFocus()
+        return items
 
     def select_all(self):
         for it in self.scene.ann_items():

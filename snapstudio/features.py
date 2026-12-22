@@ -42,6 +42,10 @@ class FeaturesMixin:
         self.dock.copy_requested.connect(self.history_copy)
         self.dock.ocr_requested.connect(self.history_ocr)
         self.dock.studio_requested.connect(self.history_studio)
+        self.dock.insert_requested.connect(self.history_insert)
+        self.dock.paste_requested.connect(lambda: self.paste_into())
+        self.dock.paste_targets = self._paste_targets
+        self.dock.can_paste = self.can_paste_into
         self.dock.save_requested.connect(self.history_save)
         self.dock.merge_requested.connect(self.history_merge)
         self.dock.slideshow_requested.connect(self.history_slideshow)
@@ -333,6 +337,16 @@ class FeaturesMixin:
         if e:
             QApplication.clipboard().setImage(self.history.image(e))
 
+    def _paste_targets(self) -> list:
+        cur = self.cur()
+        tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
+        tabs.sort(key=lambda t: t is not cur)
+        return [(t.title_text, t) for t in tabs if hasattr(t, "paste_pictures")]
+
+    def history_insert(self, ids, tab=None):
+        """Clips from the panel as objects in an open picture."""
+        self.insert_pictures([self.history.image(e) for e in map(self.history.get, ids) if e], tab)
+
     def history_studio(self, eid):
         e = self.history.get(eid)
         if e:
@@ -603,7 +617,7 @@ class FeaturesMixin:
             if not d.exec():
                 return
             kinds, custom, style = d.values()
-        img = tab.scene.base_image.copy()
+        img = tab.scene.picture().copy()
         self.statusBar().showMessage("Looking for sensitive text...", 0)
 
         def work():
@@ -623,7 +637,7 @@ class FeaturesMixin:
         tab = self.cur()
         if not tab:
             return
-        img = tab.scene.base_image.copy()
+        img = tab.scene.picture().copy()
         tc = self.cfg.get("translate")
         self.statusBar().showMessage("Reading and translating text...", 0)
 

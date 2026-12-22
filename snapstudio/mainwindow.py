@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QSize, QTimer, Qt, QUrl, QRectF
+from PySide6.QtCore import QRect, QSize, QTimer, Qt, QUrl, QRectF
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QImage, QKeySequence, QPainter
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QLabel,
@@ -21,7 +21,7 @@ from .editor import EditorTab
 from . import editor
 from . import videoengine as ve
 from .icons import icon
-from .items import AnnBase, PathItem, TextItem
+from .items import AnnBase, PathItem, TextItem, picture_part
 from .theme import apply_theme
 from .features import FeaturesMixin
 from .ai_ui import AiMixin
@@ -281,7 +281,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         m = mb.addMenu("&Edit")
         m.addActions([self.a_undo, self.a_redo])
         m.addSeparator()
-        m.addActions([self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back])
+        m.addActions([self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_insert_pic, self.a_del, self.a_selall, self.a_front, self.a_back])
         om = m.addMenu("Object: rotate / mirror")
         om.addActions(self.xform_actions[:3])
         om.addSeparator()
@@ -695,6 +695,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         t.color_picked.connect(self._color_picked)
         t.ocr_area.connect(self._ocr_area)
         t.area_action.connect(self.area_action)
+        t.view.menu_request.connect(self.show_canvas_menu)
         t.scene.pos_changed.connect(lambda p, tab=t: self._pos(tab, p))
         t.view.zoom_changed.connect(lambda z, tab=t: tab is self.cur() and self.st_zoom.setText(f"{z * 100:.0f}%"))
         if tab is None and (not path or modified):
@@ -741,7 +742,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         for a in self.xform_actions:
             a.setEnabled(has)
         for a in (self.a_saveproj, self.a_saveproj_as, self.a_save, self.a_saveas, self.a_copy, self.a_print, self.a_ext, self.a_close, self.a_ocr_img, *self.a_send.values(),
-                  self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
+                  self.a_dup, self.a_copyobj, self.a_pasteobj, self.a_insert_pic, self.a_del, self.a_selall, self.a_front, self.a_back, self.a_zin, self.a_zout, self.a_fit, self.a_100):
             a.setEnabled(has)
         for a in self.tool_actions.values():
             a.setEnabled(has)
@@ -763,7 +764,7 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         img = tab.scene.base_image
         x, y = int(p.x()), int(p.y())
         if 0 <= x < img.width() and 0 <= y < img.height():
-            c = img.pixelColor(x, y)
+            c = picture_part(tab.scene, QRect(x, y, 1, 1)).pixelColor(0, 0)
             self.st_pos.setText(f"{x}, {y}  {c.name().upper()}")
         else:
             self.st_pos.setText("")

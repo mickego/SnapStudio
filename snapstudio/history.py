@@ -247,12 +247,16 @@ class HistoryDock(QDockWidget):
     ocr_requested = Signal(str)
     studio_requested = Signal(str)
     index_all_requested = Signal()
+    insert_requested = Signal(list, object)       # clip ids, tab to paste into
+    paste_requested = Signal()                    # clipboard into the open picture
 
     def __init__(self, store: HistoryStore, parent=None):
         super().__init__("Captures", parent)
         self.setObjectName("HistoryDock")
         self.store = store
         self._collapsed: set = set()
+        self.paste_targets = lambda: []           # [(title, tab)], the open one first - set by the main window
+        self.can_paste = lambda: False
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 4, 4, 4)
@@ -414,11 +418,31 @@ class HistoryDock(QDockWidget):
         if it is not None and it.data(0, Qt.UserRole) is None and it.data(0, Qt.UserRole + 1):
             self._folder_menu(it.data(0, Qt.UserRole + 1), pos)
             return
-        ids = self.selected_ids()
-        if not ids:
-            return
+        m = self.clip_menu(self.selected_ids() if it is not None else [])
+        m.exec(self.list.mapToGlobal(pos))
+
+    def _paste_actions(self, m, ids):
+        """Paste clips, or the clipboard, into a picture that is open."""
+        targets = self.paste_targets()
+        pics = [i for i in ids if (self.store.get(i) or {}).get("kind", "image") == "image"]
+        if pics:
+            a = m.addAction("Paste into the open picture", lambda: self.insert_requested.emit(pics, targets[0][1]))
+            a.setEnabled(bool(targets))
+            if len(targets) > 1:
+                sub = m.addMenu("Paste into another open picture")
+                for title, tab in targets[1:]:
+                    sub.addAction(title.replace("&", "&&"), lambda tab=tab: self.insert_requested.emit(pics, tab))
+        a = m.addAction("Paste from the clipboard into the open picture", self.paste_requested.emit)
+        a.setEnabled(bool(targets) and self.can_paste())
+
+    def clip_menu(self, ids) -> QMenu:
         m = QMenu(self)
+        if not ids:
+            self._paste_actions(m, ids)
+            return m
         m.addAction("Open", lambda: [self.open_requested.emit(i) for i in ids])
+        self._paste_actions(m, ids)
+        m.addSeparator()
         if any(e["id"] == ids[0] and e.get("kind", "image") == "image" for e in self.store.entries):
             m.addAction("Open in Image Studio", lambda: self.studio_requested.emit(ids[0]))
         m.addAction("Copy image", lambda: self.copy_requested.emit(ids[0]))
@@ -435,4 +459,4 @@ class HistoryDock(QDockWidget):
         m.addSeparator()
         m.addAction("Index text of all captures (for search)", self.index_all_requested.emit)
         m.addAction("Delete", self.delete_selected)
-        m.exec(self.list.mapToGlobal(pos))
+        return m

@@ -1087,5 +1087,17 @@
  "Light, colour, sharpness and your presets from Image Studio - for the whole film or single clips  ( Ctrl+I )": "Ljus, färg, skärpa och dina förval från Bildstudion, för hela filmen eller enstaka klipp  ( Ctrl+I )",
  "Light and colour for the selected clip(s)...": "Ljus och färg för markerade klipp...",
  "Same light and colour as the whole film": "Samma ljus och färg som hela filmen",
- "Sound": "Ljud"
+ "Sound": "Ljud",
+ "Paste into the picture": "Klistra in i bilden",
+ "Puts the picture on the clipboard, or copied objects, on top of the open picture as an object you can move and resize": "Lägger bilden i urklipp, eller kopierade objekt, ovanpå den öppna bilden som ett objekt du kan flytta och ändra storlek på",
+ "Insert picture from file...": "Infoga bild från fil...",
+ "Puts a picture from a file on top of the open picture as an object": "Lägger en bild från en fil ovanpå den öppna bilden som ett objekt",
+ "Insert picture": "Infoga bild",
+ "Open a picture first.": "Öppna en bild först.",
+ "Picture pasted. Drag it to move, drag the handles to resize or rotate.": "Bilden är inklistrad. Dra i den för att flytta, dra i handtagen för att ändra storlek eller rotera.",
+ "The picture could not be read.": "Bilden kunde inte läsas.",
+ "Paste here": "Klistra in här",
+ "Paste into the open picture": "Klistra in i den öppna bilden",
+ "Paste into another open picture": "Klistra in i en annan öppen bild",
+ "Paste from the clipboard into the open picture": "Klistra in från urklipp i den öppna bilden"
 }

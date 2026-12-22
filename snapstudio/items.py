@@ -1,8 +1,9 @@
 """Annotation items (rectangles, arrows, text, blur ...) for the editor scene."""
+import base64
 import math
 
 from . import brushes
-from PySide6.QtCore import Qt, QRectF, QPointF, QLineF
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, Qt, QRectF, QPointF, QLineF
 from PySide6.QtGui import (QBrush, QColor, QFont, QPainter, QPainterPath, QPainterPathStroker,
                            QPen, QPolygonF, QImage, QTransform)
 from PySide6.QtWidgets import (QGraphicsDropShadowEffect, QGraphicsItem, QGraphicsTextItem, QStyle)
@@ -154,11 +155,11 @@ class RectItem(AnnBase):
         else:
             p.drawLine(r.topLeft(), lens.bottomLeft()); p.drawLine(r.topRight(), lens.bottomRight())
         if img is not None:
-            src = r.toAlignedRect().intersected(img.rect())
+            src = self.mapRectToScene(r).toAlignedRect().intersected(img.rect())
             if not src.isEmpty():
                 p.save()
                 p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-                p.drawImage(lens, img, QRectF(src))
+                p.drawImage(lens, picture_part(sc, src, self))
                 p.restore()
         p.setPen(QPen(color, w)); p.setBrush(Qt.NoBrush)
         p.drawRect(lens)
@@ -245,7 +246,7 @@ class RectItem(AnnBase):
         if src.isEmpty():
             return
         s = max(2, int(self.props.get("blur_strength", 12)))
-        crop = img.copy(src)
+        crop = picture_part(sc, src, self)
         w, h = crop.width(), crop.height()
         if self.props.get("blur_mode", "pixelate") == "pixelate":
             small = crop.scaled(max(1, w // s), max(1, h // s), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
@@ -326,6 +327,96 @@ class RectItem(AnnBase):
         it = RectItem(d["kind"], d["props"], QRectF(*d["rect"]))
         it._restore_base(d)
         return it
+
+
+# =============================================================================== pasted pictures
+def image_to_b64(img: QImage) -> str:
+    ba = QByteArray()
+    buf = QBuffer(ba)
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")
+    return base64.b64encode(bytes(ba)).decode("ascii")
+
+
+def image_from_b64(s: str) -> QImage:
+    img = QImage()
+    img.loadFromData(base64.b64decode(s), "PNG")
+    return img
+
+
+def json_dict(d: dict) -> dict:
+    """An item dictionary that can be written as JSON (undo steps hold the picture itself, which is shared, not copied)."""
+    if isinstance(d.get("image"), QImage):
+        d = dict(d, image=image_to_b64(d["image"]))
+    return d
+
+
+class ImageItem(RectItem):
+    """A picture placed on top of the picture. Size, rotation and mirroring are handled by the frame in objxform.py;
+    rect always has the picture's own size, so "Reset rotation / size" gives back the original."""
+
+    def __init__(self, image: QImage, props: dict | None = None, rect: QRectF | None = None):
+        fmt = QImage.Format_ARGB32_Premultiplied if image.hasAlphaChannel() else QImage.Format_RGB32
+        self.image = image if image.format() == fmt else image.convertToFormat(fmt)
+        if self.image.devicePixelRatio() != 1.0:
+            self.image = self.image.copy()
+            self.image.setDevicePixelRatio(1.0)
+        self._small = []                      # the picture in 1/2, 1/4 ... size, made when it is shown that small
+        super().__init__("image", props or {}, rect or QRectF(0, 0, self.image.width(), self.image.height()))
+
+    def handles(self) -> dict:
+        return {}                             # the transform frame has all the handles
+
+    def boundingRect(self) -> QRectF:
+        return self.rect.adjusted(-1, -1, 1, 1)
+
+    def _level(self, scale: float) -> QImage:
+        """Shrinking a lot in one step makes text jagged, so start from a copy that is at most twice as large."""
+        img, n = self.image, 0
+        while scale < 0.5 and img.width() > 1 and img.height() > 1:
+            if n == len(self._small):
+                self._small.append(img.scaled(max(1, img.width() // 2), max(1, img.height() // 2), Qt.IgnoreAspectRatio,
+                                              Qt.SmoothTransformation))
+            img, n, scale = self._small[n], n + 1, scale * 2
+        return img
+
+    def paint(self, p: QPainter, option=None, widget=None):
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform, True)
+        t = p.worldTransform()
+        k = self.rect.width() / max(1, self.image.width())
+        scale = max(math.hypot(t.m11(), t.m12()), math.hypot(t.m21(), t.m22())) * k
+        img = self._level(scale)
+        p.drawImage(self.rect, img, QRectF(img.rect()))
+
+    def to_dict(self):
+        d = super().to_dict()
+        d["image"] = self.image
+        return d
+
+    @staticmethod
+    def from_dict(d):
+        img = d["image"]
+        it = ImageItem(img if isinstance(img, QImage) else image_from_b64(img), d["props"], QRectF(*d["rect"]))
+        it._restore_base(d)
+        return it
+
+
+def picture_part(scene, src: QRect, below=None) -> QImage:
+    """Part of the picture with the pasted pictures on it, but without other objects. below = only what lies under that item."""
+    out = scene.base_image.copy(src)
+    imgs = [i for i in scene.items() if isinstance(i, ImageItem) and i.isVisible()
+            and (below is None or i.zValue() < below.zValue()) and i.mapRectToScene(i.rect).intersects(QRectF(src))]
+    if not imgs:
+        return out
+    if out.format() not in (QImage.Format_RGB32, QImage.Format_ARGB32_Premultiplied):
+        out = out.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    p = QPainter(out)
+    for it in sorted(imgs, key=lambda i: i.zValue()):
+        p.setTransform(it.sceneTransform() * QTransform.fromTranslate(-src.x(), -src.y()))
+        p.setOpacity(it.opacity())
+        it.paint(p)
+    p.end()
+    return out
 
 
 # =============================================================================== lines
@@ -993,6 +1084,8 @@ class SpotlightItem(RectItem):
 
 def item_from_dict(d: dict):
     k = d["kind"]
+    if k == "image":
+        return ImageItem.from_dict(d)
     if k == "spotlight":
         return SpotlightItem.from_dict(d)
     if k in ("curve", "polygon"):
