@@ -8,6 +8,9 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from PySide6.QtCore import QThread, Signal
@@ -105,6 +108,44 @@ def read_exact(stream, buf: bytearray) -> bool:
     return True
 
 
+def frame_stream(stream, info: VideoInfo, start: float, grade=None, skip=None):
+    """Yields (number, time, frame). grade(t, buf) -> buf changes the frames on several threads, in order.
+    Frames for which skip(number, time) is true come as None."""
+    def read(i):
+        buf = bytearray(info.frame_bytes)
+        if not read_exact(stream, buf):
+            return None
+        t = start + i / info.fps
+        return i, t, None if skip and skip(i, t) else buf
+    i = 0
+    if grade is None:
+        while (x := read(i)) is not None:
+            yield x
+            i += 1
+        return
+    workers = max(1, min(8, os.cpu_count() or 1))
+    if info.frame_bytes > 20_000_000:                    # 4K: each frame needs a lot of memory
+        workers = min(workers, 4)
+    with ThreadPoolExecutor(workers) as pool:
+        waiting, more = deque(), True
+        try:
+            while more or waiting:
+                while more and len(waiting) < workers + 1:
+                    x = read(i)
+                    if x is None:
+                        more = False
+                        break
+                    waiting.append((x[0], x[1], pool.submit(grade, x[1], x[2]) if x[2] is not None else None))
+                    i += 1
+                if waiting:
+                    n, t, f = waiting.popleft()
+                    yield n, t, f.result() if f else None
+        finally:
+            for _n, _t, f in waiting:
+                if f:
+                    f.cancel()
+
+
 def image_from_buf(buf: bytearray, w: int, h: int) -> QImage:
     return QImage(buf, w, h, w * 4, QImage.Format_ARGB32)
 
@@ -170,8 +211,9 @@ class SeekWorker(QThread):
 class PlayThread(QThread):
     """Streams decoded frames from `start` into a small queue (the GUI picks frames by wall clock)."""
 
-    def __init__(self, info: VideoInfo, start: float, end: float, parent=None):
+    def __init__(self, info: VideoInfo, start: float, end: float, parent=None, grade=None):
         super().__init__(parent)
+        self.grade = grade
         self.info, self.start_t, self.end_t = info, start, end
         self.q: queue.Queue = queue.Queue(maxsize=4)
         self._stop = False
@@ -191,18 +233,22 @@ class PlayThread(QThread):
         try:
             self.proc = subprocess.Popen(_read_cmd(info, self.start_t, max(0.05, self.end_t - self.start_t)),
                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=_NOWIN)
-            i = 0
-            while not self._stop:
-                buf = bytearray(info.frame_bytes)
-                if not read_exact(self.proc.stdout, buf):
+            t0 = None
+
+            def late(i, t):                              # the computer can't keep up: leave out frames, stay in time
+                return t0 is not None and i / info.fps < time.monotonic() - t0 - 0.1 and i % 6 != 0
+            for i, _t, buf in frame_stream(self.proc.stdout, info, self.start_t, self.grade, late if self.grade else None):
+                if self._stop:
                     break
+                if buf is None:
+                    continue
+                t0 = t0 or time.monotonic()
                 while not self._stop:
                     try:
                         self.q.put((i, buf), timeout=0.05)
                         break
                     except queue.Full:
                         continue
-                i += 1
         except Exception:
             pass
         finally:
@@ -387,11 +433,12 @@ class Exporter:
     """Reads source frames, lets `compose(t, image) -> None` paint overlays into them, writes the result.
 
     compose runs in the calling thread (Qt scene rendering must stay on the GUI thread);
-    `tick(i, n)` may return False to cancel.
+    `tick(i, n)` may return False to cancel. `grade(t, buf) -> buf` changes the picture before the overlays are painted;
+    it runs on other threads.
     """
 
-    def __init__(self, info: VideoInfo, out: str, o: ExportOptions, compose, tick=None):
-        self.info, self.out, self.o, self.compose, self.tick = info, out, o, compose, tick
+    def __init__(self, info: VideoInfo, out: str, o: ExportOptions, compose, tick=None, grade=None):
+        self.info, self.out, self.o, self.compose, self.tick, self.grade = info, out, o, compose, tick, grade
 
     def run(self) -> tuple[bool, str]:
         info, o = self.info, self.o
@@ -402,18 +449,18 @@ class Exporter:
                                   creationflags=_NOWIN)
         writer = subprocess.Popen(write_cmd(info, self.out, o), stdin=subprocess.PIPE, stderr=errf,
                                   creationflags=_NOWIN)
-        cancelled = False
+        cancelled, problem, frames = False, "", None
         try:
             cuts = cut_ranges(build_speed_map(o.t_in, o.t_out, o.speed, o.segments))
             jn = o.join if cuts else "none"
             k = max(1, int(round(o.join_dur * info.fps)))
             prev_cut, left, base, last = False, 0, None, None
-            for i in range(n):
-                buf = bytearray(info.frame_bytes)
-                if not read_exact(reader.stdout, buf):
+            frames = frame_stream(reader.stdout, info, o.t_in, self.grade,
+                                  lambda i, t: any(a - 1e-6 <= t < b - 1e-6 for a, b in cuts))
+            for i, t, buf in frames:
+                if i >= n:
                     break
-                t = o.t_in + i / info.fps
-                if cuts and any(a - 1e-6 <= t < b - 1e-6 for a, b in cuts):      # this frame is cut out
+                if buf is None:                          # this frame is cut out
                     prev_cut = True
                     if self.tick and self.tick(i + 1, n) is False:
                         cancelled = True
@@ -436,7 +483,11 @@ class Exporter:
                     break
         except (BrokenPipeError, OSError):
             pass
+        except Exception as e:  # noqa - never leave half a film behind as if it were finished
+            cancelled, problem = True, f"{type(e).__name__}: {e}"
         finally:
+            if frames is not None:
+                frames.close()
             try:
                 reader.kill()
             except Exception:
@@ -457,6 +508,6 @@ class Exporter:
                 os.remove(self.out)
             except OSError:
                 pass
-            return False, "Cancelled."
+            return False, problem or "Cancelled."
         ok = writer.returncode == 0 and os.path.exists(self.out) and os.path.getsize(self.out) > 0
         return ok, "" if ok else ("ffmpeg failed: " + err[-400:])

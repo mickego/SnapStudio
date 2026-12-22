@@ -868,9 +868,16 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         if image is None:
             if not path:
                 start = self.cfg.get("last_dir") or self.cfg.get("save_dir") or ""
-                path, _ = QFileDialog.getOpenFileName(self, "Image Studio - load a picture", start, imaging.OPEN_FILTER)
+                path, _ = QFileDialog.getOpenFileName(self, "Image Studio - load a picture", start,
+                                                      "Pictures and video (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp "
+                                                      + " ".join(f"*.{e}" for e in ve.VIDEO_EXTS if e != "gif") + ");;" + imaging.OPEN_FILTER)
                 if not path:
                     return None
+            if ve.is_video(path) and not path.lower().endswith(".gif"):       # the same adjustments, in the video editor
+                vt = self.open_video(path)
+                if vt is not None:
+                    vt.show_adjust(True)
+                return vt
             image = QImage(path)
             if image.isNull():
                 QMessageBox.warning(self, "Image Studio", f"Could not open the picture:\n{path}")
@@ -888,7 +895,10 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         return t is not None and not getattr(t, "is_video", False) and not getattr(t, "is_studio", False)
 
     def studio_quick(self):
-        """Button at the top right / Ctrl+I: the picture in the current tab, otherwise ask for a file."""
+        """Button at the top right / Ctrl+I: the picture or video in the current tab, otherwise ask for a file."""
+        t = self.cur()
+        if getattr(t, "is_video", False):
+            return t.show_adjust(not t.adjust_visible())
         return self.studio_from_current() if self._studio_source(self.cur()) else self.open_studio()
 
     def studio_from_clipboard(self):
@@ -942,6 +952,8 @@ class MainWindow(FeaturesMixin, AiMixin, ObjClipMixin, ObjXformMixin, ProjectMix
         self.cfg.set("last_dir", os.path.dirname(path))
         self.cfg.add_recent(path)
         self.new_tab(None, os.path.basename(path), path, tab=vt)
+        vt.main = self
+        i18n.retranslate(vt)                       # built while the window is already open
         self.show_front()
         return vt
 

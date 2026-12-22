@@ -64,3 +64,15 @@ allt nytt sedan baslinjen, så du behöver bara den senaste.
 - Bildstudions högerpanel blir nu så bred som texten kräver, så att inget klipps.
 - Med mycket stora bilder glöms de äldsta ångra-stegen tidigare för att spara minne.
 - Filer: studio_local.py, studio_brush.py, studio_batch.py och studio_extra.py (nya), studio.py, studio_engine.py, studio_tools.py, enhance_ui.py, help_content.py, lang/sv.json.
+
+### 2026-12-22 – Bildstudions justeringar i videoredigeraren
+- Ny knapp **Justeringar** i videoredigeraren (eller **Ctrl+I**): alla reglage, nivåer och kurvor, en färg i taget och **Mina förval** från Bildstudion fungerar nu på film.
+- Gäller hela filmen eller bara markerade klipp: sätt markörer (M), klicka på ett klipp på tidslinjen och dra i reglagen. Klipp med egna justeringar får en färgad rand. **Samma som filmen** tar bort dem.
+- **Autokorrigera** räknar på flera rutor i filmen. **Före / efter**, Ctrl+Z och Ctrl+Y fungerar, och projektfiler (.snapproj) sparar justeringarna.
+- Text, pilar och andra objekt behåller sina färger. Originalfilmen ändras aldrig, justeringarna kommer med när du exporterar.
+- Brusreducering, klarhet, skärpa och korn visas när filmen är pausad, inte under uppspelning. De är alltid med i exporten men tar längre tid, mest brusreducering.
+- Bildstudion kan öppna filmer: välj en videofil i dess öppna-ruta så hamnar du i videoredigeraren med justeringarna framme.
+- Knapparna under filmen ligger nu på två rader, så att fönstret får plats på mindre skärmar, och de visas på svenska direkt när en film öppnas.
+- Lagningspensel, perspektiv, "Del av bilden" och AI-skärpa finns fortfarande bara för stillbilder.
+- Testat på Linux, inte på Windows.
+- Filer: vidgrade.py och vidgrade_ui.py (nya), videoedit.py, videoengine.py, project.py, studio.py, studio_extra.py, mainwindow.py, help_content.py, lang/sv.json.

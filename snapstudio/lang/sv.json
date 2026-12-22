@@ -1073,5 +1073,19 @@
  "Start": "Starta",
  "Add pictures and choose a folder first.": "Lägg till bilder och välj en mapp först.",
  "{n} picture(s) saved in {f}": "{n} bild(er) sparades i {f}",
- "Could not be processed:": "Kunde inte behandlas:"
+ "Could not be processed:": "Kunde inte behandlas:",
+ "Applies to:": "Gäller:",
+ "The whole film": "Hela filmen",
+ "Selected clips": "Markerade klipp",
+ "Place markers (M) to divide the film into clips, then click a clip on the timeline to adjust only that one": "Sätt markörer (M) för att dela filmen i klipp, och klicka sedan på ett klipp på tidslinjen för att justera bara det",
+ "Same as the film": "Samma som filmen",
+ "Removes the clip's own adjustments": "Tar bort klippets egna justeringar",
+ "Corrects light, contrast and white balance from several frames of the film - no AI. Fine-tune afterwards under Levels and curves.": "Rättar ljus, kontrast och vitbalans utifrån flera rutor i filmen, utan AI. Finjustera efteråt under Nivåer och kurvor.",
+ "Noise reduction, clarity, sharpness and grain are shown when the film is paused. They make the export slower.": "Brusreducering, klarhet, skärpa och korn visas när filmen är pausad. De gör exporten långsammare.",
+ "This clip has adjustments of its own. Click it on the timeline to change them.": "Det här klippet har egna justeringar. Klicka på det på tidslinjen för att ändra dem.",
+ "Place a marker first (M) - it divides the film into clips.": "Sätt en markör först (M), den delar filmen i klipp.",
+ "Light, colour, sharpness and your presets from Image Studio - for the whole film or single clips  ( Ctrl+I )": "Ljus, färg, skärpa och dina förval från Bildstudion, för hela filmen eller enstaka klipp  ( Ctrl+I )",
+ "Light and colour for the selected clip(s)...": "Ljus och färg för markerade klipp...",
+ "Same light and colour as the whole film": "Samma ljus och färg som hela filmen",
+ "Sound": "Ljud"
 }

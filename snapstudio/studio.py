@@ -202,7 +202,7 @@ class StudioTab(StudioExtras, EditorTab):
                               tr("Rebuilds edges and details with an AI model on this computer - no internet and no API key needed")))
         return g
 
-    def _grp_adjust(self):
+    def _grp_adjust(self, bake=True):
         g = QGroupBox(tr("Adjustments"))
         v = QVBoxLayout(g)
         self.sliders, self.vals = {}, {}
@@ -233,8 +233,9 @@ class StudioTab(StudioExtras, EditorTab):
         r.addStretch(1)
         r.addWidget(self._btn(tr("Reset all"), self.reset_all))
         v.addLayout(r)
-        v.addWidget(self._btn(tr("Apply the adjustments to the picture"), lambda: self.bake(),
-                              tr("Makes the adjustments part of the picture (can be undone with Ctrl+Z). Saving, copying and exporting always include them.")))
+        if bake:
+            v.addWidget(self._btn(tr("Apply the adjustments to the picture"), lambda: self.bake(),
+                                  tr("Makes the adjustments part of the picture (can be undone with Ctrl+Z). Saving, copying and exporting always include them.")))
         return g
 
     def _grp_tones(self):

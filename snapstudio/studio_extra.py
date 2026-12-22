@@ -56,7 +56,7 @@ class StudioExtras:
         return b
 
     # ------------------------------------------------------------------ presets
-    def _grp_presets(self):
+    def _grp_presets(self, batch=True):
         g = QGroupBox(tr("My presets"))
         v = QVBoxLayout(g)
         r = QHBoxLayout()
@@ -68,7 +68,8 @@ class StudioExtras:
         v.addLayout(r)
         r = QHBoxLayout()
         r.addWidget(self._btn(tr("Save adjustments as preset..."), self.save_preset))
-        r.addWidget(self._btn(tr("Use on several pictures..."), self.batch, tr("Uses a preset or the current adjustments on many files. The originals are not changed.")))
+        if batch:
+            r.addWidget(self._btn(tr("Use on several pictures..."), self.batch, tr("Uses a preset or the current adjustments on many files. The originals are not changed.")))
         v.addLayout(r)
         self.fill_presets()
         return g
@@ -87,9 +88,10 @@ class StudioExtras:
     def _store_presets(self, d, current=""):
         self.main.cfg.set("studio_presets", d)
         self.main.cfg.save()
-        for i in range(self.main.tabs.count()):           # other open studio tabs show the same list
+        for i in range(self.main.tabs.count()):           # other open tabs show the same list
             t = self.main.tabs.widget(i)
-            if isinstance(t, StudioExtras) and t is not self:
+            t = getattr(t, "grade_panel", None) or t      # a video tab with its adjustments open
+            if hasattr(t, "fill_presets") and t is not self:
                 t.fill_presets(t.c_preset.currentText())
         self.fill_presets(current)
 

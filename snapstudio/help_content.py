@@ -48,6 +48,10 @@ Drag objects on the timeline to move them, drag edges to resize. Set trim in/out
 <p>Press <b>Zoom...</b>, add a zoom, set from/to time and click on the picture (or drag an area) to zoom there. Tick <b>Move to a second area</b> to let the camera glide to another place. Zoom in/out is smooth. Green bands on the timeline show the zooms; <b>Preview zoom</b> lets the editor follow them.</p>
 <h2>Auto-zoom</h2>
 <p>Videos recorded with SnapStudio save every click and the pointer movements next to the file (option <b>Save pointer movements and clicks</b> in Settings &gt; Recording). Press <b>Auto-zoom...</b> to let the camera zoom in at every click, or follow the pointer. Then fine-tune under <b>Zoom...</b>.</p>
+<h2>Light and colour (Image Studio)</h2>
+<p>Press <b>Adjustments</b> or Ctrl+I to adjust the film with the sliders, levels and curves, single colours and presets from Image Studio. <b>Auto-correct</b> looks at several frames of the film. Text, arrows and other objects keep their colours, and the original film is never changed.</p>
+<p>To adjust only a part: place markers (M), click a clip on the timeline and move the sliders. Clips with adjustments of their own have a coloured stripe. <b>Same as the film</b> removes them. Ctrl+Z undoes step by step, and projects keep the adjustments.</p>
+<p>Noise reduction, clarity, sharpness and grain are shown when the film is paused, not while it plays. They are always in the exported film, but take longer.</p>
 <h2>Projects</h2>
 <p><b>File &gt; Save project...</b> (Ctrl+Shift+P) saves an image or video with all objects, timing, trim, speed and zoom to a <b>.snapproj</b> file. Open it with <b>File &gt; Open project...</b> (Ctrl+Alt+O), by double-clicking the file in the Open dialog or by dragging it into the window. A video project links to the video file - keep them together.</p>"""),
 ("tools", "Drawing tools and copying objects", """<h2>Drawing tools</h2>
@@ -199,6 +203,10 @@ hastighetssegment (t.ex. 15-20 s i 0,33x). Exportera till MP4, WebM eller GIF (l
 <p>Tryck <b>Zooma...</b>, lägg till en zoom, ange från/till-tid och klicka på bilden (eller dra ett område) för att zooma där. Bocka i <b>Flytta till ett andra område</b> så glider kameran till en annan plats. In- och utzoomning är mjuk. Gröna band på tidslinjen visar zoomningarna; <b>Förhandsgranska zoom</b> låter editorn följa dem.</p>
 <h2>Autozoom</h2>
 <p>Videor som spelats in med SnapStudio sparar varje klick och musens rörelser bredvid filen (alternativet <b>Spara musrörelser och klick</b> under Inställningar &gt; Inspelning). Tryck <b>Autozoom...</b> så zoomar kameran in vid varje klick, eller följer musen. Finjustera sedan under <b>Zooma...</b>.</p>
+<h2>Ljus och färg (Bildstudion)</h2>
+<p>Tryck <b>Justeringar</b> eller Ctrl+I för att justera filmen med reglagen, nivåer och kurvor, en färg i taget och förvalen från Bildstudion. <b>Autokorrigera</b> tittar på flera rutor i filmen. Text, pilar och andra objekt behåller sina färger, och originalfilmen ändras aldrig.</p>
+<p>För att justera bara en del: sätt markörer (M), klicka på ett klipp på tidslinjen och dra i reglagen. Klipp med egna justeringar har en färgad rand. <b>Samma som filmen</b> tar bort dem. Ctrl+Z ångrar steg för steg, och projekt sparar justeringarna.</p>
+<p>Brusreducering, klarhet, skärpa och korn visas när filmen är pausad, inte medan den spelas. De kommer alltid med i den exporterade filmen, men tar längre tid.</p>
 <h2>Projekt</h2>
 <p><b>Arkiv &gt; Spara projekt...</b> (Ctrl+Shift+P) sparar en bild eller video med alla objekt, tider, klipp, hastighet och zoom i en <b>.snapproj</b>-fil. Öppna den med <b>Arkiv &gt; Öppna projekt...</b> (Ctrl+Alt+O), via Öppna-dialogen eller genom att dra in filen i fönstret. Ett videoprojekt pekar på videofilen – håll dem tillsammans.</p>"""),
 ("tools", "Ritverktyg och kopiera objekt", """<h2>Ritverktyg</h2>

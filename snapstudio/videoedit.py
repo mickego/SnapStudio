@@ -11,11 +11,13 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 from . import imaging, videoengine as ve
 from .i18n import tr
 from . import clipmodel
+from . import vidgrade as vg
 from .editor import EditorScene, EditorTab
 from .icons import icon
 from .items import AnnBase, TextItem, item_from_dict
 from .theme import current
 from .vidtrack_ui import TrackMixin
+from .vidgrade_ui import GradeMixin
 from .vidzoom import ZoomMixin, camera_at, apply_camera
 from . import vidtrack
 
@@ -233,7 +235,7 @@ class TimelineWidget(QWidget):
         if not self._lanes:
             p.setPen(QColor(c["muted"]))
             p.drawText(QPointF(self.PAD, self.TOP + 17),
-                       "Draw on the video (text, boxes, arrows, bubbles...) - each item gets its own bar here.")
+                       tr("Draw on the video (text, boxes, arrows, bubbles...) - each item gets its own bar here."))
         # trim shading
         shade = QColor(0, 0, 0, 110 if c["dark"] else 60)
         x_in, x_out = self.x_of(tab.trim_in), self.x_of(tab.trim_out)
@@ -278,11 +280,13 @@ class TimelineWidget(QWidget):
             lab = tr("cut") if sp <= 0 else f"{sp:.3g}x"
             if r.width() > 62:
                 lab += f"  {b - a:.1f}s"
+            if vg.own(tab.grades, a, b):                          # a stripe: this clip has adjustments of its own
+                p.fillRect(QRectF(r.left() + 3, r.bottom() - 4, r.width() - 6, 3), QColor(c["accent"]))
             p.setPen(QColor(c["text"]))
             p.save(); p.setClipRect(r.adjusted(3, 0, -3, 0))
             p.drawText(QPointF(r.left() + 6, r.center().y() + p.fontMetrics().ascent() / 2 - 1), lab)
             p.restore()
-        if len(cl) == 1 and not tab.markers:
+        if len(cl) == 1:
             p.setPen(QColor(c["muted"]))
             f2 = QFont(self.font()); f2.setPixelSize(10); p.setFont(f2)
             p.drawText(QPointF(self.PAD + 80, y0 + hh / 2 + 4), tr("Press M (or double-click the ruler) to place markers; right-click a clip for speed / cut"))
@@ -323,7 +327,7 @@ class TimelineWidget(QWidget):
             return
         if e.button() == Qt.LeftButton and in_clips:
             tab = self.tab
-            hit = clipmodel.nearest_boundary(tab.speed_segments, tab.markers, self.dur(), self.t_of(pos.x()),
+            hit = clipmodel.nearest_boundary(tab.speed_segments, tab.marks(), self.dur(), self.t_of(pos.x()),
                                              6 / max(1, self.width() - 2 * self.PAD) * self.dur())
             if hit is not None:
                 self._drag = ("marker", hit, 0.0, 0.0)
@@ -374,7 +378,7 @@ class TimelineWidget(QWidget):
         d = self._drag
         if d is None:
             if self.RULER <= pos.y() < self.TOP:
-                near = clipmodel.nearest_boundary(self.tab.speed_segments, self.tab.markers, self.dur(), self.t_of(pos.x()),
+                near = clipmodel.nearest_boundary(self.tab.speed_segments, self.tab.marks(), self.dur(), self.t_of(pos.x()),
                                                   6 / max(1, self.width() - 2 * self.PAD) * self.dur())
                 self.setCursor(Qt.SizeHorCursor if near is not None else Qt.PointingHandCursor)
                 return
@@ -678,7 +682,7 @@ class ExportVideoDialog(QDialog):
 
 
 # ============================================================================== tab
-class VideoTab(ZoomMixin, TrackMixin, EditorTab):
+class VideoTab(GradeMixin, ZoomMixin, TrackMixin, EditorTab):
     """EditorTab for a video: the canvas shows the current frame, annotations live in time."""
     is_video = True
 
@@ -704,6 +708,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self._pend = None
         self._play_start = 0.0
         self._exporting = False
+        self.init_grades(first)
         self.speed_segments = []
         self.markers = []            # extra boundaries between clips (times, seconds)
         self.clip_sel = []           # selected clips as (from, to)
@@ -754,7 +759,9 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
 
     # ---- UI parts
     def _build_transport(self) -> QWidget:
-        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(10, 6, 10, 2)
+        w = QWidget(); rows = QVBoxLayout(w); rows.setContentsMargins(10, 6, 10, 2); rows.setSpacing(4)
+        h, h2 = QHBoxLayout(), QHBoxLayout()               # two rows: one would be wider than many screens
+        rows.addLayout(h); rows.addLayout(h2)
         def btn(ic, tip, fn, text=""):
             b = QPushButton(icon(ic), text); b.setProperty("ik", ic); b.setToolTip(tip); b.clicked.connect(fn)
             b.setIconSize(QSize(18, 18)); return b
@@ -794,6 +801,10 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         self.b_gen = QPushButton("Video from clips...")
         self.b_gen.setToolTip("Make a new video of the selected clips: choose the length, speed and transition for each clip")
         self.b_gen.clicked.connect(self.generate_from_clips)
+        self.b_adjust = QPushButton(icon("studio"), " Adjustments"); self.b_adjust.setProperty("ik", "studio")
+        self.b_adjust.setCheckable(True)
+        self.b_adjust.setToolTip("Light, colour, sharpness and your presets from Image Studio - for the whole film or single clips  ( Ctrl+I )")
+        self.b_adjust.clicked.connect(lambda on: self.show_adjust(on))
         self.b_speed = QPushButton("Speed / cut...")
         self.b_speed.setToolTip("Slow motion / fast forward for parts of the film")
         self.b_speed.clicked.connect(self.edit_speed)
@@ -807,7 +818,11 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                   self.lbl_trim):
             h.addWidget(x)
         h.addStretch(1)
-        h.addWidget(self.b_hide); h.addWidget(self.chk_sound); h.addWidget(self.chk_zoom); h.addWidget(self.b_zoom); h.addWidget(self.b_autozoom); h.addWidget(self.b_marker); h.addWidget(self.b_gen); h.addWidget(self.b_speed); h.addWidget(self.b_frame); h.addWidget(self.b_parts); h.addWidget(self.b_export)
+        h.addWidget(self.chk_sound); h.addWidget(self.chk_zoom); h.addWidget(self.b_export)
+        for x in (self.b_adjust, self.b_marker, self.b_speed, self.b_gen, self.b_zoom, self.b_autozoom, self.b_hide,
+                  self.b_frame, self.b_parts):
+            h2.addWidget(x)
+        h2.addStretch(1)
         return w
 
     def _build_timing_panel(self) -> QWidget:
@@ -863,7 +878,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
         if self.playing or abs(t - self.t) > 1.0 / self.info.fps:
             return
         if img.size() == self.scene.base_image.size():
-            self.scene.set_frame(img)
+            self.show_raw(img, t)
 
     def toggle_play(self):
         self.pause() if self.playing else self.play()
@@ -873,7 +888,8 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             return
         if self.t >= self.trim_out - 0.05 or self.t < self.trim_in - 1e-6:
             self.t = self.trim_in
-        self._play = ve.PlayThread(self.info, self.t, self.trim_out, self)
+        self.begin_play()
+        self._play = ve.PlayThread(self.info, self.t, self.trim_out, self, self.grade_fn(fast=True))
         self._play.start()
         self._play_start = self.t
         self._play_t0 = None
@@ -895,6 +911,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             self._play = None
         self.b_play.setIcon(icon("play")); self.b_play.setProperty("ik", "play")
         self.scene.apply_time(self.t, self.info.duration)
+        self.seeker.request(self.t)            # the exact frame, with every adjustment
 
     def _next_pending(self, pl):
         if self._pend is None:
@@ -964,7 +981,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
 
     # ---- markers and clips
     def clip_list(self):
-        return clipmodel.clips(self.speed_segments, self.markers, self.info.duration)
+        return clipmodel.clips(self.speed_segments, self.marks(), self.info.duration)
 
     def clip_is_selected(self, a, b) -> bool:
         m = (a + b) / 2
@@ -1005,19 +1022,24 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             self.status.emit("A marker is already here (or too close to the start/end).")
 
     def move_marker(self, old, new):
-        self.speed_segments, self.markers, n = clipmodel.move_boundary(self.speed_segments, self.markers,
+        self.speed_segments, self.markers, n = clipmodel.move_boundary(self.speed_segments, self.marks(),
                                                                         self.info.duration, old, new)
+        self.map_grades(lambda s: vg.moved(s, old, n))
         self._clips_changed()
         return n
 
     def remove_marker_near(self):
-        p = clipmodel.nearest_boundary(self.speed_segments, self.markers, self.info.duration, self.t, 1e9)
+        p = clipmodel.nearest_boundary(self.speed_segments, self.marks(), self.info.duration, self.t, 1e9)
         if p is not None:
             self.remove_marker_at(p)
 
     def remove_marker_at(self, t):
-        self.speed_segments, self.markers = clipmodel.remove_boundary(self.speed_segments, self.markers,
+        cl = self.clip_list()
+        i = next((i for i in range(1, len(cl)) if abs(cl[i][0] - t) < 1e-3), None)
+        self.speed_segments, self.markers = clipmodel.remove_boundary(self.speed_segments, self.marks(),
                                                                       self.info.duration, t)
+        if i is not None:
+            self.map_grades(lambda s: vg.joined(s, cl[i - 1][0], t, cl[i][1]))
         self.clip_sel = []
         self._clips_changed()
 
@@ -1051,6 +1073,9 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                 sm.addAction(f"{v:g}x", lambda v=v: self.set_clips_speed(self.selected_clips(), v))
             sm.addSeparator()
             sm.addAction(tr("Other..."), self._ask_speed)
+            m.addAction(tr("Light and colour for the selected clip(s)..."), lambda: self.show_adjust(True))
+            if any(vg.own(self.grades, a, b) for a, b, _s in sel):
+                m.addAction(tr("Same light and colour as the whole film"), self.reset_clip_grades)
             m.addAction(tr("Cut out (remove)  X"), lambda: self.set_clips_speed(self.selected_clips(), 0.0))
             m.addAction(tr("Keep at normal speed"), lambda: self.set_clips_speed(self.selected_clips(), 1.0))
             m.addSeparator()
@@ -1061,7 +1086,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                 m.addSeparator()
                 m.addAction(tr("Remove the marker before this clip"), lambda: self.remove_marker_at(cl[idx][0]))
         else:
-            near = clipmodel.nearest_boundary(self.speed_segments, self.markers, self.info.duration, t,
+            near = clipmodel.nearest_boundary(self.speed_segments, self.marks(), self.info.duration, t,
                                               8 / max(1, self.timeline.width()) * self.info.duration)
             if near is not None:
                 m.addAction(tr("Remove this marker"), lambda: self.remove_marker_at(near))
@@ -1143,7 +1168,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             return
         self.timing_panel.setEnabled(bool(sel))
         following = bool(sel) and any(i.props.get("track") for i in sel)
-        self.sel_lbl.setText(f"{len(sel)} selected  " if len(sel) > 1 else ("Selected:  " if sel else "Select an item  "))
+        self.sel_lbl.setText(f"{len(sel)} selected  " if len(sel) > 1 else (tr("Selected:  ") if sel else tr("Select an item  ")))
         if following:
             self.sel_lbl.setText(self.sel_lbl.text().strip() + " (following)  ")
         self.b_unfollow.setEnabled(following)
@@ -1218,6 +1243,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
     # ---- image-like API used by the main window
     def export_image(self) -> QImage:
         """Current frame with the annotations visible at this moment (Copy / OCR / Save frame)."""
+        self.finish_grade()
         self.scene.apply_time(self.t, self.info.duration, preview=False)
         try:
             return self.scene.render_image()
@@ -1321,6 +1347,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
 
     def export(self, out: str, o: ve.ExportOptions) -> tuple[bool, str]:
         info, sc = self.info, self.scene
+        self.flush_grade()
         self.pause()
         self._exporting = True
         sel = self.selected_items()
@@ -1361,7 +1388,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
             return not prog.wasCanceled()
 
         try:
-            ok, msg = ve.Exporter(info, out, o, compose, tick).run()
+            ok, msg = ve.Exporter(info, out, o, compose, tick, self.grade_fn()).run()
         finally:
             prog.close()
             sc.base_image = orig_base
@@ -1370,6 +1397,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
                 it.setSelected(True)
             self._exporting = False
             self.scene.apply_time(self.t, info.duration)
+            self.seeker.request(self.t)
         return ok, msg
 
     # ---- not applicable to video
@@ -1385,6 +1413,7 @@ class VideoTab(ZoomMixin, TrackMixin, EditorTab):
 
     # ---- lifecycle
     def shutdown(self):
+        self.stop_grades()
         self.pause()
         if self.apreview:
             self.apreview.close()
